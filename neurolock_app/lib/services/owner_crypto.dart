@@ -25,6 +25,7 @@
 //   ciphertext = AES-256-GCM(nonce, plaintext, aad="GHOSTTRACE"), tag appended
 //   plaintext  = UTF-8 JSON of the tracking/alert record
 
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:typed_data';
 
