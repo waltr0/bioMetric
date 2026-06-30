@@ -1,0 +1,77 @@
+# ─────────────────────────────────────────────────────────────────────────
+#  SECURITY — never commit secrets or runtime data
+#  (owner private keys, the encrypted vault, audit logs, cloud credentials)
+# ─────────────────────────────────────────────────────────────────────────
+*.pem
+*.key
+*-owner-key*
+*.sealed
+vault/
+**/vault/
+*.nlog
+device_salt.bin
+*.sqlite
+consent.sqlite
+firebase_queue.sqlite
+outbound.sqlite
+tpm_sim_state.json
+vault_secret.sealed
+config.json
+google-services.json
+# ...but DO commit the safe placeholder used by the CI preview build (fake values):
+!neurolock_app/ci/google-services.json
+GoogleService-Info.plist
+**/firebase_options.dart
+*-firebase-adminsdk-*.json
+serviceAccountKey.json
+
+# ─────────────────────────────────────────────────────────────────────────
+#  Python
+# ─────────────────────────────────────────────────────────────────────────
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+env/
+.pytest_cache/
+.mypy_cache/
+.ipynb_checkpoints/
+
+# Runtime logs / generated evaluation artifacts
+*.log
+neurolock.log
+eval_demo/
+results.json
+
+# ─────────────────────────────────────────────────────────────────────────
+#  Flutter / Dart (neurolock_app)
+# ─────────────────────────────────────────────────────────────────────────
+neurolock_app/.dart_tool/
+neurolock_app/.flutter-plugins
+neurolock_app/.flutter-plugins-dependencies
+neurolock_app/.packages
+neurolock_app/build/
+neurolock_app/.idea/
+neurolock_app/android/
+neurolock_app/ios/
+neurolock_app/linux/
+neurolock_app/macos/
+neurolock_app/windows/
+neurolock_app/web/
+# NOTE: android/ etc. are regenerated locally with `flutter create .`
+# (see neurolock_app/README.md). Remove the lines above if you decide to
+# commit a customised android/ project later.
+*.iml
+
+# ─────────────────────────────────────────────────────────────────────────
+#  OS / editor
+# ─────────────────────────────────────────────────────────────────────────
+.DS_Store
+Thumbs.db
+.vscode/
+*.swp

@@ -1,0 +1,42 @@
+name: neurolock_app
+description: NeuroLock owner companion — device status, theft response, and encrypted GhostTrace review.
+publish_to: "none"
+version: 1.0.0+1
+
+environment:
+  sdk: ">=3.3.0 <4.0.0"
+  flutter: ">=3.19.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  cupertino_icons: ^1.0.6
+
+  # Firebase (mirrors the M15 bridge: Realtime Database + Auth + Cloud Messaging)
+  firebase_core: ^2.27.0
+  firebase_auth: ^4.17.8
+  firebase_database: ^10.4.9
+  firebase_messaging: ^14.7.19
+  flutter_local_notifications: ^17.0.0
+
+  # Owner private key storage (Android Keystore / iOS Keychain backed)
+  flutter_secure_storage: ^9.0.0
+
+  # Cryptography — MUST interoperate byte-for-byte with M13/M15 (see README "Interop").
+  #   - RSASSA-PKCS1-v1_5 + SHA-256 command signatures  (verified by M15)
+  #   - RSA-OAEP(SHA-256) + AES-256-GCM hybrid decryption (produced by M13)
+  pointycastle: ^3.7.4
+  basic_utils: ^5.7.0          # PEM parsing -> PointyCastle key objects
+
+  # Map for GhostTrace location history
+  google_maps_flutter: ^2.6.0
+
+  intl: ^0.19.0
+
+dev_dependencies:
+  flutter_lints: ^3.0.0
+  flutter_test:
+    sdk: flutter
+
+flutter:
+  uses-material-design: true
