@@ -253,12 +253,7 @@ class BaselineEngine:
     def _fuse(self, a: float, b: float) -> float:
         return min(a, b) if self._fusion == "min" else 0.5 * (a + b)
 
-    def score(self, x: Any) -> BaselineScore:
-        if not self._fitted:
-            raise RuntimeError("BaselineEngine is not fitted - call fit() first")
-        v = _as_vector(x).reshape(1, -1)
-        if_df = float(self._if_pipe.decision_function(v)[0])
-        oc_df = float(self._oc_pipe.decision_function(v)[0])
+    def _make_score(self, if_df: float, oc_df: float) -> BaselineScore:
         if_norm = float(_sigmoid(np.array(if_df / self._if_scale)))
         oc_norm = float(_sigmoid(np.array(oc_df / self._oc_scale)))
         fused = float(self._fuse(if_norm, oc_norm))
@@ -269,8 +264,25 @@ class BaselineEngine:
             if_decision=if_df, oc_decision=oc_df,
         )
 
+    def score(self, x: Any) -> BaselineScore:
+        if not self._fitted:
+            raise RuntimeError("BaselineEngine is not fitted - call fit() first")
+        v = _as_vector(x).reshape(1, -1)
+        return self._make_score(float(self._if_pipe.decision_function(v)[0]),
+                                float(self._oc_pipe.decision_function(v)[0]))
+
     def score_batch(self, items: Sequence[Any]) -> List[BaselineScore]:
-        return [self.score(it) for it in items]
+        """Score many windows with two vectorised ``decision_function`` calls
+        instead of two per item (2N sklearn round-trips -> 2)."""
+        if not self._fitted:
+            raise RuntimeError("BaselineEngine is not fitted - call fit() first")
+        if len(items) == 0:
+            return []
+        X = np.vstack([_as_vector(it).reshape(1, -1) for it in items])
+        if_df = self._if_pipe.decision_function(X)
+        oc_df = self._oc_pipe.decision_function(X)
+        return [self._make_score(float(if_df[k]), float(oc_df[k]))
+                for k in range(len(items))]
 
     def score_values(self, items: Sequence[Any]) -> "np.ndarray":
         """Return just the fused normality values as an array (handy for M18)."""
@@ -352,15 +364,17 @@ class BaselineEngine:
         g = np.asarray(genuine_normality, dtype=float)
         im = np.asarray(impostor_normality, dtype=float)
         thresholds = np.linspace(0.0, 1.0, steps)
-        best = {"gap": 2.0, "threshold": 0.5, "far": 1.0, "frr": 1.0}
-        for th in thresholds:
-            far = float(np.mean(im >= th)) if im.size else 0.0
-            frr = float(np.mean(g < th)) if g.size else 0.0
-            gap = abs(far - frr)
-            if gap < best["gap"]:
-                best = {"gap": gap, "threshold": float(th), "far": far, "frr": frr}
-        return {"eer": 0.5 * (best["far"] + best["frr"]),
-                "threshold": best["threshold"], "far": best["far"], "frr": best["frr"]}
+        # Vectorised over the whole threshold grid: broadcast each score set
+        # against all thresholds at once instead of a Python loop of np.mean
+        # calls. Identical result, evaluated in C rather than the interpreter.
+        far = ((im[None, :] >= thresholds[:, None]).mean(axis=1)
+               if im.size else np.zeros(steps))
+        frr = ((g[None, :] < thresholds[:, None]).mean(axis=1)
+               if g.size else np.zeros(steps))
+        i = int(np.argmin(np.abs(far - frr)))
+        return {"eer": 0.5 * (float(far[i]) + float(frr[i])),
+                "threshold": float(thresholds[i]),
+                "far": float(far[i]), "frr": float(frr[i])}
 
 
 # --------------------------------------------------------------------------- #

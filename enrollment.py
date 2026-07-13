@@ -173,8 +173,12 @@ class EnrollmentOrchestrator:
         vec = np.asarray(window.vector if hasattr(window, "vector") else window, dtype=np.float32)
         self._windows.append(vec)
         if len(self._windows) > _MAX_STORED_WINDOWS:
-            # reservoir-style cap: drop a random older window to bound storage
-            self._windows.pop(np.random.randint(0, len(self._windows) - 1))
+            # Bound storage FIFO: drop the OLDEST window so the retained windows
+            # stay contiguous in time. windows_to_sequences() builds STDAT
+            # training sequences from *consecutive* windows, so the previous
+            # code -- popping a RANDOM interior window (and, via randint(0, n-1),
+            # never even the last one) -- silently corrupted those sequences.
+            self._windows.pop(0)
 
         # in LEARNING / ACTIVE, score the window and feed the trust engine
         if self._phase in (EnrollmentPhase.LEARNING, EnrollmentPhase.ACTIVE):
@@ -282,11 +286,13 @@ class EnrollmentOrchestrator:
 
     def _enter_active(self, forced: bool = False) -> None:
         X = np.vstack(self._windows)
-        # refine the baseline on all accumulated data
+        # refine the baseline on all accumulated data. Do NOT swallow this: a
+        # failed refit here means activation proceeds (enforcement turns ON) with
+        # a stale or unfitted detector -- a silent, security-relevant regression.
         try:
             self._baseline.fit(X)
-        except Exception:
-            pass
+        except Exception as exc:
+            self._log.warning("baseline refit at activation failed: %s", exc)
 
         # variance-adaptive threshold from the spread of the user's own scores
         self._variance_multiplier = self._compute_variance_multiplier()

@@ -333,12 +333,16 @@ class DriftAdapter:
     # -- persistence ----------------------------------------------------------
     def to_bytes(self) -> bytes:
         seqs = [s for s, _ in self._replay]
-        labels = [l for _, l in self._replay]
+        labels = [int(l) for _, l in self._replay]
+        # Store replay/pending as plain nested lists rather than numpy arrays, so
+        # the artifact can be reloaded with torch.load(weights_only=True): numpy
+        # ndarrays are NOT in torch's safe-unpickler allowlist, but lists and
+        # tensors are. star/fisher are dicts of tensors and stay as-is.
         bundle = {
             "star": self._star, "fisher": self._fisher,
-            "replay_seqs": (np.asarray(seqs, dtype=np.float32) if seqs else np.empty((0,))),
+            "replay_seqs": (np.asarray(seqs, dtype=np.float32).tolist() if seqs else []),
             "replay_labels": labels,
-            "pending": (np.asarray(self._pending, dtype=np.float32) if self._pending else np.empty((0,))),
+            "pending": (np.asarray(self._pending, dtype=np.float32).tolist() if self._pending else []),
             "user_label": self.user_label,
             "n_calibrations": self.n_calibrations,
             "last_calibration": self._last_calibration,
@@ -349,18 +353,19 @@ class DriftAdapter:
         return buf.getvalue()
 
     def load_bytes(self, data: bytes) -> None:
-        bundle = torch.load(io.BytesIO(data), map_location=self._device, weights_only=False)
+        # weights_only=True prevents arbitrary-code execution during unpickling.
+        bundle = torch.load(io.BytesIO(data), map_location=self._device, weights_only=True)
         self._star = {k: v.to(self._device) for k, v in bundle["star"].items()}
         self._fisher = {k: v.to(self._device) for k, v in bundle["fisher"].items()}
         self._replay.clear()
-        rs = bundle["replay_seqs"]
-        rl = bundle["replay_labels"]
-        if getattr(rs, "size", 0) and rs.ndim == 3:
+        rs = np.asarray(bundle.get("replay_seqs") or [], dtype=np.float32)
+        rl = bundle.get("replay_labels") or []
+        if rs.size and rs.ndim == 3:
             for s, l in zip(rs, rl):
                 self._replay.append((np.asarray(s, dtype=np.float32), int(l)))
-        pend = bundle.get("pending")
+        pend = np.asarray(bundle.get("pending") or [], dtype=np.float32)
         self._pending = ([np.asarray(s, dtype=np.float32) for s in pend]
-                         if getattr(pend, "size", 0) and pend.ndim == 3 else [])
+                         if pend.size and pend.ndim == 3 else [])
         self.user_label = int(bundle.get("user_label", 0))
         self.n_calibrations = int(bundle.get("n_calibrations", 0))
         self._last_calibration = float(bundle.get("last_calibration", self._now()))

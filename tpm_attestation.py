@@ -591,7 +591,16 @@ def verify_quote(quote: AttestationQuote,
             ok = False
             reasons.append(f"verification error: {exc}")
     else:  # pragma: no cover - needs hardware quote parsing
-        reasons.append("hardware quote: parse TPMS_ATTEST on the relying party")
+        # FAIL CLOSED. Verifying a hardware quote requires unmarshalling the
+        # TPMS_ATTEST structure with tpm2-pytss (confirm extraData == nonce and
+        # the attested PCR digest, then verify the signature with the AK public
+        # key). That is not implemented in this pure-`cryptography` verifier, so
+        # we must NOT report the quote as verified. The previous code left
+        # ok=True here, which meant ANY unverified hardware quote passed.
+        ok = False
+        reasons.append("hardware quote verification is not implemented in this "
+                       "verifier (parse TPMS_ATTEST with tpm2-pytss on the "
+                       "relying party); refusing to accept an unverified quote")
 
     if expected_nonce is not None and not hmac.compare_digest(expected_nonce, quote.nonce):
         ok = False

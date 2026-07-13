@@ -382,7 +382,9 @@ class AcousticDefenseEngine:
     @classmethod
     def from_bytes(cls, data: bytes, device: Optional[str] = None,
                    logger: Optional[logging.Logger] = None) -> "AcousticDefenseEngine":
-        bundle = torch.load(io.BytesIO(data), map_location="cpu", weights_only=False)
+        # weights_only=True blocks arbitrary-code execution during unpickling
+        # (the bundle is only tensors + standard containers/primitives).
+        bundle = torch.load(io.BytesIO(data), map_location="cpu", weights_only=True)
         a = bundle["arch"]
         eng = cls(timing_dim=a["timing_dim"], acoustic_dim=a["acoustic_dim"],
                   hidden=a["hidden"], embed_dim=a["embed_dim"],

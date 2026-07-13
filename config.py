@@ -44,6 +44,7 @@ from __future__ import annotations
 
 import os
 import json
+import logging
 import platform
 import threading
 from dataclasses import dataclass, field, asdict, fields, is_dataclass
@@ -306,10 +307,20 @@ class NeuroLockConfig:
         return asdict(self)
 
     def save(self, path: Optional[str] = None) -> str:
+        """Atomically persist the config. A crash or a concurrent reader mid-write
+        can never observe a truncated file (temp + fsync + os.replace), so
+        ``load()`` will not silently fall back to defaults on a torn write."""
         path = path or default_config_path()
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "w") as fh:
-            json.dump(self.to_dict(), fh, indent=2)
+        parent = os.path.dirname(path)
+        if parent:
+            os.makedirs(parent, exist_ok=True)
+        data = json.dumps(self.to_dict(), indent=2).encode("utf-8")
+        tmp = f"{path}.tmp"
+        with open(tmp, "wb") as fh:
+            fh.write(data)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, path)  # atomic on Windows and POSIX
         return path
 
     def _merge_dict(self, data: Dict[str, Any]) -> None:
@@ -398,7 +409,10 @@ class NeuroLockConfig:
         in01("model.baseline_ocsvm_nu", self.model.baseline_ocsvm_nu)
         positive("model.stdat_embed_dim", self.model.stdat_embed_dim)
         positive("model.stdat_n_heads", self.model.stdat_n_heads)
-        if self.model.stdat_embed_dim % self.model.stdat_n_heads != 0:
+        # Guard the modulo: positive() only *records* an error for n_heads <= 0,
+        # it does not short-circuit, so this line would raise ZeroDivisionError
+        # (masking the real validation message) when n_heads == 0.
+        if self.model.stdat_n_heads > 0 and self.model.stdat_embed_dim % self.model.stdat_n_heads != 0:
             errs.append("model.stdat_embed_dim must be divisible by model.stdat_n_heads")
         positive("model.stdat_sequence_length", self.model.stdat_sequence_length)
         if self.model.device not in ("auto", "cpu", "cuda"):
@@ -427,8 +441,15 @@ class NeuroLockConfig:
             try:
                 with open(load_path, "r") as fh:
                     cfg._merge_dict(json.load(fh))
-            except Exception:
-                pass  # corrupt/partial file -> fall back to defaults
+            except (OSError, ValueError) as exc:
+                # A corrupt/partial config must NOT be discarded silently: for a
+                # security product, reverting to defaults can quietly disable
+                # protections. Surface it loudly, then fall back to defaults so
+                # the service can still start. (ValueError covers JSONDecodeError.)
+                logging.getLogger("neurolock.config").warning(
+                    "config file %s is unreadable/corrupt (%s); using built-in "
+                    "defaults — review this, it may weaken protections",
+                    load_path, exc)
         if apply_env:
             cfg._apply_env()
         cfg.derive_paths()

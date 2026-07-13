@@ -162,7 +162,14 @@ def _device_fingerprint() -> bytes:
         platform.system() or "",
     ]
     try:
-        parts.append(str(uuid.getnode()))  # MAC-derived
+        node = uuid.getnode()
+        # uuid.getnode() sets the multicast bit (LSB of the first octet) and
+        # returns a *random* 48-bit value whenever it cannot read a real hardware
+        # MAC (RFC 4122 fallback). That value changes every process start, so
+        # folding it into the key material would make the device-bound vault
+        # unopenable after a reboot. Only use a genuine (unicast) MAC.
+        if not (node >> 40) & 0x01:
+            parts.append(str(node))
     except Exception:
         pass
     if platform.system() == "Windows":

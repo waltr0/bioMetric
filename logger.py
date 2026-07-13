@@ -95,14 +95,21 @@ class EncryptedAuditHandler(logging.Handler):
         self._plaintext = allow_plaintext_fallback
         self._fh = None
         self._warned = False
+        parent = os.path.dirname(path)
+        if parent:
+            try:
+                os.makedirs(parent, exist_ok=True)
+            except OSError as exc:  # pragma: no cover - unwritable audit dir
+                import sys
+                sys.stderr.write(f"[neurolock.audit] cannot create audit dir {parent}: {exc}\n")
+        # Always binary: encrypted records are raw bytes, and the plaintext
+        # fallback also writes UTF-8 bytes. A text-mode handle would raise
+        # TypeError on the first byte write (previously silent data loss).
         try:
-            os.makedirs(os.path.dirname(path), exist_ok=True)
-        except Exception:
-            pass
-        mode = "ab" if (self._key and _HAS_CRYPTO) else "a"
-        try:
-            self._fh = open(path, mode)
-        except Exception:
+            self._fh = open(path, "ab")
+        except OSError as exc:  # pragma: no cover - unwritable audit file
+            import sys
+            sys.stderr.write(f"[neurolock.audit] cannot open audit file {path}: {exc}\n")
             self._fh = None
 
     def _record_payload(self, record: logging.LogRecord) -> bytes:
@@ -132,7 +139,7 @@ class EncryptedAuditHandler(logging.Handler):
                     self._fh.write(len(body).to_bytes(4, "big"))
                     self._fh.write(body)
                 elif self._plaintext:
-                    self._fh.write(data + b"\n" if isinstance(data, bytes) else data + "\n")
+                    self._fh.write(data + b"\n")
                 else:
                     if not self._warned:
                         # cannot warn through this handler; emit to stderr once
@@ -264,6 +271,27 @@ def audit(event: str, level: int = logging.INFO, **fields: Any) -> None:
     logging.getLogger(AUDIT_LOGGER_NAME).log(level, event, extra={"audit": fields})
 
 
+def shutdown_logging() -> None:
+    """Flush and close every NeuroLock handler and release its file locks.
+
+    Call this on service shutdown (M12) and in tests. On Windows an open
+    ``RotatingFileHandler``/``EncryptedAuditHandler`` keeps an exclusive lock on
+    the log file, so failing to close them blocks directory cleanup with
+    ``PermissionError: [WinError 32]`` — which is exactly why this exists.
+    """
+    global _configured
+    with _setup_lock:
+        for logger_name in (ROOT_LOGGER_NAME, AUDIT_LOGGER_NAME):
+            lg = logging.getLogger(logger_name)
+            for handler in list(lg.handlers):
+                try:
+                    handler.flush()
+                    handler.close()
+                finally:
+                    lg.removeHandler(handler)
+        _configured = False
+
+
 # --------------------------------------------------------------------------- #
 # Self-test                                                                   #
 # --------------------------------------------------------------------------- #
@@ -333,8 +361,10 @@ def _selftest() -> None:
             except ValueError:
                 check("tampered audit record rejected", True)
 
-            for h in logging.getLogger(AUDIT_LOGGER_NAME).handlers:
-                h.close()
+        # Close every handler (root operational log + audit) so their file
+        # locks are released before TemporaryDirectory cleanup. Without this the
+        # rmtree raises PermissionError [WinError 32] on Windows.
+        shutdown_logging()
 
     print("\n" + "-" * 70)
     print(f"  {passed} passed, {failed} failed")

@@ -386,32 +386,39 @@ class ComplianceManager:
             except OSError:
                 summary["deleted"]["audit_log"] = False
 
+        if full_wipe:
+            # Clear the consent history FIRST, then write the tombstone below, so
+            # the very record that proves erasure happened is not deleted by the
+            # clear() (the previous order wrote the tombstone and then wiped it).
+            self._ledger.clear()
+            summary["ledger_cleared"] = True
+
         # tombstone: a permanent record that erasure happened
         ts = time.strftime("%Y-%m-%dT%H:%M:%S")
         self._ledger.record("__erasure__", False, self.policy_version,
                             method="gdpr_erasure", note=json.dumps(summary["deleted"]))
         summary["erasure_recorded_at"] = ts
 
-        if full_wipe:
-            self._ledger.clear()
-            summary["ledger_cleared"] = True
-
         self._log.warning("DATA ERASURE complete: %s", summary["deleted"])
         audit("data_erasure", **{k: str(v) for k, v in summary["deleted"].items()})
         return summary
 
-    @staticmethod
-    def _wipe_dir(directory: Optional[str]) -> int:
+    def _wipe_dir(self, directory: Optional[str]) -> int:
         if not directory or not os.path.isdir(directory):
             return 0
         count = 0
         for root, _dirs, files in os.walk(directory):
             for f in files:
+                target = os.path.join(root, f)
                 try:
-                    os.remove(os.path.join(root, f))
+                    os.remove(target)
                     count += 1
-                except OSError:
-                    pass
+                except OSError as exc:
+                    # A locked/permission-denied biometric file that survives is a
+                    # compliance problem — never swallow it silently. Surface it so
+                    # the erasure can be retried / escalated.
+                    self._log.warning("erasure could NOT remove %s (%s) — "
+                                      "personal data may remain", target, exc)
         return count
 
     def close(self) -> None:

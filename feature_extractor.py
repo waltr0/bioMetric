@@ -64,7 +64,7 @@ import math
 import logging
 import argparse
 from dataclasses import dataclass, field
-from collections import deque
+from collections import deque, Counter
 from typing import Optional, Callable, List, Dict, Any, Tuple
 
 # --------------------------------------------------------------------------- #
@@ -292,8 +292,8 @@ def _extract_keystroke(events: List[SensorEvent], duration_s: float) -> Dict[str
     flight = _arr([e.data.get("flight_ms") for e in ks])
     tokens = [e.data.get("token") for e in ks]
     n = len(ks)
-    counts = {t: tokens.count(t) for t in set(tokens)}
-    corrections = sum(1 for t in tokens if t in _ERASE_TOKENS)
+    counts = Counter(tokens)  # O(n); the previous set+list.count() was O(n*k)
+    corrections = sum(counts[t] for t in _ERASE_TOKENS if t in counts)
 
     def prop(name: str) -> float:
         return counts.get(name, 0) / n if n else 0.0
@@ -418,7 +418,7 @@ def _extract_cognitive(events: List[SensorEvent], duration_s: float) -> Dict[str
     def mprop(name: str) -> float:
         return methods.count(name) / n_sw if n_sw else 0.0
 
-    cat_counts = {c: cats.count(c) for c in set(cats)} if cats else {}
+    cat_counts = Counter(cats) if cats else {}
 
     out = {
         "present": 1.0,

@@ -511,7 +511,10 @@ class STDATEngine:
     @classmethod
     def from_bytes(cls, data: bytes, device: Optional[str] = None,
                    logger: Optional[logging.Logger] = None) -> "STDATEngine":
-        bundle = torch.load(io.BytesIO(data), map_location="cpu", weights_only=False)
+        # weights_only=True blocks arbitrary-code execution during unpickling.
+        # The bundle is only tensors + standard containers/primitives, all of
+        # which torch's safe unpickler allows; anything else is a tampered blob.
+        bundle = torch.load(io.BytesIO(data), map_location="cpu", weights_only=True)
         arch = bundle["arch"]
         groups = {n: (s, e) for n, (s, e) in arch["groups"]}
         eng = cls(feature_groups=groups, feature_dim=arch["feature_dim"],
