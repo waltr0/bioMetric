@@ -50,27 +50,27 @@ Author: NeuroLock project  |  License: project-internal
 
 from __future__ import annotations
 
-import io
-import os
-import json
-import time
-import uuid
 import hashlib
+import io
+import json
 import logging
+import os
 import platform
 import threading
+import time
+import uuid
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
-from typing import Optional, List, Dict, Any
+from typing import Any
 
 # --------------------------------------------------------------------------- #
 # Dependencies                                                                #
 # --------------------------------------------------------------------------- #
 try:
+    from cryptography.exceptions import InvalidTag
+    from cryptography.hazmat.primitives import hashes
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
     from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
-    from cryptography.hazmat.primitives import hashes
-    from cryptography.exceptions import InvalidTag
     _HAS_CRYPTO = True
 except Exception:  # pragma: no cover
     _HAS_CRYPTO = False
@@ -140,7 +140,7 @@ class VaultItemNotFound(VaultError):
 # --------------------------------------------------------------------------- #
 # Device fingerprint                                                          #
 # --------------------------------------------------------------------------- #
-def _windows_machine_guid() -> Optional[str]:
+def _windows_machine_guid() -> str | None:
     if not _HAS_WINREG:
         return None
     try:
@@ -156,7 +156,7 @@ def _windows_machine_guid() -> Optional[str]:
 def _device_fingerprint() -> bytes:
     """Stable per-device identifier material. Combined and hashed; never stored
     in clear. Binds the vault to this machine."""
-    parts: List[str] = [
+    parts: list[str] = [
         platform.node() or "",
         platform.machine() or "",
         platform.system() or "",
@@ -179,7 +179,7 @@ def _device_fingerprint() -> bytes:
     else:
         for path in ("/etc/machine-id", "/var/lib/dbus/machine-id"):
             try:
-                with open(path, "r") as fh:
+                with open(path) as fh:
                     parts.append(fh.read().strip())
                 break
             except Exception:
@@ -277,16 +277,16 @@ class SecureVault:
         # key is wiped on exit
     """
 
-    def __init__(self, config: Optional[VaultConfig] = None,
-                 key_provider: Optional[KeyProvider] = None,
-                 logger: Optional[logging.Logger] = None) -> None:
+    def __init__(self, config: VaultConfig | None = None,
+                 key_provider: KeyProvider | None = None,
+                 logger: logging.Logger | None = None) -> None:
         if not _HAS_CRYPTO:
             raise RuntimeError("SecureVault requires the 'cryptography' package "
                                "(pip install cryptography)")
         self._cfg = config or VaultConfig()
         self._provider = key_provider or DeviceKeyProvider()
         self._log = logger or get_logger()
-        self._key: Optional[bytearray] = None
+        self._key: bytearray | None = None
         self._lock = threading.RLock()
         os.makedirs(self._cfg.vault_dir, exist_ok=True)
 
@@ -295,13 +295,13 @@ class SecureVault:
     def _meta_path(self) -> str:
         return os.path.join(self._cfg.vault_dir, _META_FILENAME)
 
-    def _load_meta(self) -> Optional[Dict[str, Any]]:
+    def _load_meta(self) -> dict[str, Any] | None:
         if not os.path.exists(self._meta_path):
             return None
-        with open(self._meta_path, "r") as fh:
+        with open(self._meta_path) as fh:
             return json.load(fh)
 
-    def _write_meta(self, meta: Dict[str, Any]) -> None:
+    def _write_meta(self, meta: dict[str, Any]) -> None:
         self._atomic_write(self._meta_path, json.dumps(meta, indent=2).encode("utf-8"))
 
     # -- crypto core ----------------------------------------------------------
@@ -312,7 +312,7 @@ class SecureVault:
         return bytearray(kdf.derive(material))
 
     @staticmethod
-    def _seal(key: bytearray, header: Dict[str, Any], plaintext: bytes) -> bytes:
+    def _seal(key: bytearray, header: dict[str, Any], plaintext: bytes) -> bytes:
         """AES-256-GCM encrypt with the header bound as AAD. Returns a framed blob."""
         header_bytes = json.dumps(header, separators=(",", ":")).encode("utf-8")
         nonce = os.urandom(_NONCE_LEN)  # fresh per encryption; never reused
@@ -342,7 +342,7 @@ class SecureVault:
             raise VaultIntegrityError("authentication failed (tampered or wrong key)") from exc
 
     # -- lifecycle ------------------------------------------------------------
-    def unlock(self) -> "SecureVault":
+    def unlock(self) -> SecureVault:
         """Derive the master key (once) and verify it against the vault. Creates
         the vault on first use."""
         with self._lock:
@@ -484,14 +484,14 @@ class SecureVault:
     def get_json(self, name: str) -> Any:
         return json.loads(self.get_bytes(name).decode("utf-8"))
 
-    def put_array(self, name: str, array: "np.ndarray") -> None:
+    def put_array(self, name: str, array: np.ndarray) -> None:
         if not _HAS_NUMPY:
             raise RuntimeError("put_array requires numpy")
         buf = io.BytesIO()
         np.save(buf, array, allow_pickle=False)
         self.put_bytes(name, buf.getvalue(), content_type="npy")
 
-    def get_array(self, name: str) -> "np.ndarray":
+    def get_array(self, name: str) -> np.ndarray:
         if not _HAS_NUMPY:
             raise RuntimeError("get_array requires numpy")
         buf = io.BytesIO(self.get_bytes(name))
@@ -504,10 +504,10 @@ class SecureVault:
         with self._lock:
             self._secure_delete(self._item_path(name))
 
-    def list_items(self) -> List[str]:
+    def list_items(self) -> list[str]:
         """Item names stored in the vault (read from the authenticated, plaintext
         headers; the payloads stay encrypted)."""
-        names: List[str] = []
+        names: list[str] = []
         for fn in os.listdir(self._cfg.vault_dir):
             if not fn.endswith(_ITEM_SUFFIX):
                 continue
@@ -578,7 +578,7 @@ class SecureVault:
             old_key = self._require_key()
 
             # decrypt every item with the old key
-            items: Dict[str, bytes] = {}
+            items: dict[str, bytes] = {}
             for fn in os.listdir(self._cfg.vault_dir):
                 if not fn.endswith(_ITEM_SUFFIX):
                     continue
@@ -623,7 +623,7 @@ class SecureVault:
             self._log.info("vault re-keyed to provider '%s'", new_provider.name)
 
     # -- context manager ------------------------------------------------------
-    def __enter__(self) -> "SecureVault":
+    def __enter__(self) -> SecureVault:
         return self.unlock()
 
     def __exit__(self, exc_type, exc, tb) -> None:
@@ -634,8 +634,8 @@ class SecureVault:
 # Self-test                                                                   #
 # --------------------------------------------------------------------------- #
 def _selftest() -> None:
-    import tempfile
     import shutil
+    import tempfile
 
     logger = get_logger()
     tmp = tempfile.mkdtemp(prefix="nlvault_")

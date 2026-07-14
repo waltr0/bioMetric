@@ -53,28 +53,30 @@ import hmac
 import json
 import os
 import secrets
-import struct
 import threading
-import time
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Tuple
 
 # --- cryptography (required: powers the software backend + quote verification) --
 try:
+    from cryptography.exceptions import InvalidSignature
     from cryptography.hazmat.primitives import hashes, serialization
     from cryptography.hazmat.primitives.asymmetric import padding, rsa
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-    from cryptography.exceptions import InvalidSignature
     _HAS_CRYPTO = True
 except Exception:  # pragma: no cover
     _HAS_CRYPTO = False
 
 # --- tpm2-pytss (optional: only present where a real TPM is wired) -------------
 try:
-    from tpm2_pytss import ESAPI, TPM2B_SENSITIVE_CREATE, TPM2B_PUBLIC  # noqa: F401
-    from tpm2_pytss import TPM2B_DIGEST, TPML_PCR_SELECTION  # noqa: F401
-    from tpm2_pytss.constants import TPM2_ALG, TPM2_SE, ESYS_TR, TPMA_OBJECT  # noqa: F401
+    from tpm2_pytss import (  # noqa: F401  # noqa: F401
+        ESAPI,
+        TPM2B_DIGEST,
+        TPM2B_PUBLIC,
+        TPM2B_SENSITIVE_CREATE,
+        TPML_PCR_SELECTION,
+    )
+    from tpm2_pytss.constants import ESYS_TR, TPM2_ALG, TPM2_SE, TPMA_OBJECT  # noqa: F401
     _HAS_TPM = True
 except Exception:
     _HAS_TPM = False
@@ -85,7 +87,7 @@ try:
 except Exception:  # pragma: no cover
     import logging
 
-    def get_logger(name: str = "neurolock.tpm") -> "logging.Logger":
+    def get_logger(name: str = "neurolock.tpm") -> logging.Logger:
         lg = logging.getLogger(name)
         if not lg.handlers:
             logging.basicConfig(level=logging.INFO,
@@ -99,7 +101,7 @@ except Exception:  # pragma: no cover
 _SECRET_LEN = 32                       # 256-bit vault secret
 _QUOTE_MAGIC = b"NEUROLOCK-QUOTE-v1"   # domain separation for the signed statement
 _SEAL_INFO = b"neurolock-tpm-seal-v1"  # KDF label for the software wrapping key
-_DEFAULT_PCRS: Tuple[int, ...] = (0, 1, 2, 3, 7)  # firmware/boot + secure-boot PCRs
+_DEFAULT_PCRS: tuple[int, ...] = (0, 1, 2, 3, 7)  # firmware/boot + secure-boot PCRs
 _BLOB_VERSION = 1
 
 
@@ -113,7 +115,7 @@ class SealedBlob:
     version: int
     hardware: bool
     pcr_bound: bool
-    payload: Dict[str, str]  # backend-specific, base64/hex fields
+    payload: dict[str, str]  # backend-specific, base64/hex fields
 
     def to_json(self) -> str:
         return json.dumps({
@@ -124,7 +126,7 @@ class SealedBlob:
         }, separators=(",", ":"), sort_keys=True)
 
     @staticmethod
-    def from_json(s: str) -> "SealedBlob":
+    def from_json(s: str) -> SealedBlob:
         d = json.loads(s)
         return SealedBlob(int(d["version"]), bool(d["hardware"]),
                           bool(d["pcr_bound"]), dict(d["payload"]))
@@ -140,7 +142,7 @@ class AttestationQuote:
     nonce: bytes
     hardware: bool
 
-    def to_dict(self) -> Dict[str, str]:
+    def to_dict(self) -> dict[str, str]:
         import base64
         b = base64.b64encode
         return {
@@ -153,7 +155,7 @@ class AttestationQuote:
         }
 
     @staticmethod
-    def from_dict(d: Dict[str, str]) -> "AttestationQuote":
+    def from_dict(d: dict[str, str]) -> AttestationQuote:
         import base64
         u = base64.b64decode
         return AttestationQuote(
@@ -169,14 +171,14 @@ class AttestationQuote:
 @dataclass
 class VerifyResult:
     ok: bool
-    reasons: List[str] = field(default_factory=list)
+    reasons: list[str] = field(default_factory=list)
 
 
 @dataclass
 class TPMStatus:
     backend: str
     hardware: bool
-    pcr_selection: Tuple[int, ...]
+    pcr_selection: tuple[int, ...]
     sealed: bool
 
 
@@ -231,7 +233,7 @@ class SoftwareTPMBackend(TPMBackend):
             raise RuntimeError("SoftwareTPMBackend requires the 'cryptography' package")
         self._state_path = state_path
         self._lock = threading.RLock()
-        self._pcrs: Dict[int, bytes] = {i: b"\x00" * 32 for i in _DEFAULT_PCRS}
+        self._pcrs: dict[int, bytes] = dict.fromkeys(_DEFAULT_PCRS, b"\x00" * 32)
         self._seed: bytes
         self._ak: rsa.RSAPrivateKey
         self._load_or_create_state()
@@ -240,7 +242,7 @@ class SoftwareTPMBackend(TPMBackend):
     def _load_or_create_state(self) -> None:
         import base64
         if os.path.exists(self._state_path):
-            with open(self._state_path, "r", encoding="utf-8") as fh:
+            with open(self._state_path, encoding="utf-8") as fh:
                 d = json.load(fh)
             self._seed = base64.b64decode(d["seed"])
             self._ak = serialization.load_pem_private_key(
@@ -352,7 +354,7 @@ class HardwareTPMBackend(TPMBackend):
     name = "hardware-tpm2"
     hardware = True
 
-    def __init__(self, pcr_selection: Tuple[int, ...] = _DEFAULT_PCRS) -> None:
+    def __init__(self, pcr_selection: tuple[int, ...] = _DEFAULT_PCRS) -> None:
         if not _HAS_TPM:
             raise RuntimeError(
                 "HardwareTPMBackend requires 'tpm2-pytss' and a TPM 2.0 "
@@ -413,6 +415,7 @@ class HardwareTPMBackend(TPMBackend):
 
     def unseal(self, blob: SealedBlob) -> bytes:  # pragma: no cover
         import base64
+
         from tpm2_pytss import TPM2B_PRIVATE
         priv = TPM2B_PRIVATE.unmarshal(base64.b64decode(blob.payload["priv"]))[0]
         pub = TPM2B_PUBLIC.unmarshal(base64.b64decode(blob.payload["pub"]))[0]
@@ -448,7 +451,7 @@ class HardwareTPMBackend(TPMBackend):
 # --------------------------------------------------------------------------- #
 def make_tpm_backend(state_path: str,
                      prefer_hardware: bool = True,
-                     pcr_selection: Tuple[int, ...] = _DEFAULT_PCRS) -> TPMBackend:
+                     pcr_selection: tuple[int, ...] = _DEFAULT_PCRS) -> TPMBackend:
     """Return a hardware backend when a TPM is available and requested, else the
     software simulation. ``state_path`` is only used by the software backend."""
     if prefer_hardware and _HAS_TPM:
@@ -491,10 +494,10 @@ class TPMKeyProvider:
         self.name = f"tpm({backend.name})"
         self._lock = threading.RLock()
 
-    def _load_blob(self) -> Optional[SealedBlob]:
+    def _load_blob(self) -> SealedBlob | None:
         if not os.path.exists(self._blob_path):
             return None
-        with open(self._blob_path, "r", encoding="utf-8") as fh:
+        with open(self._blob_path, encoding="utf-8") as fh:
             return SealedBlob.from_json(fh.read())
 
     def _store_blob(self, blob: SealedBlob) -> None:
@@ -548,9 +551,9 @@ class TPMAttestation:
 
 def verify_quote(quote: AttestationQuote,
                  *,
-                 expected_ak_public_pem: Optional[bytes] = None,
-                 expected_nonce: Optional[bytes] = None,
-                 known_good_pcr_digest: Optional[bytes] = None) -> VerifyResult:
+                 expected_ak_public_pem: bytes | None = None,
+                 expected_nonce: bytes | None = None,
+                 known_good_pcr_digest: bytes | None = None) -> VerifyResult:
     """Relying-party verification of an attestation quote.
 
     Checks, in order: AK identity (if pinned), signature validity, nonce
@@ -566,7 +569,7 @@ def verify_quote(quote: AttestationQuote,
     if not _HAS_CRYPTO:
         raise RuntimeError("verify_quote requires the 'cryptography' package")
 
-    reasons: List[str] = []
+    reasons: list[str] = []
     ok = True
 
     if expected_ak_public_pem is not None and \

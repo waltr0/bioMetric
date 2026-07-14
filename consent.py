@@ -34,17 +34,17 @@ Author: NeuroLock project  |  License: project-internal
 
 from __future__ import annotations
 
-import os
 import json
-import time
-import shutil
-import sqlite3
 import logging
+import os
+import sqlite3
 import threading
+import time
+from collections.abc import Callable
+from dataclasses import asdict, dataclass
 from enum import Enum
 from functools import wraps
-from dataclasses import dataclass, asdict
-from typing import Optional, List, Dict, Any, Callable
+from typing import Any
 
 # --------------------------------------------------------------------------- #
 # Sibling modules                                                             #
@@ -55,7 +55,7 @@ except Exception:  # pragma: no cover
     get_config = None  # type: ignore
 
 try:
-    from logger import get_logger, audit  # type: ignore
+    from logger import audit, get_logger  # type: ignore
 except Exception:  # pragma: no cover
     def get_logger(name: str = "neurolock.consent") -> logging.Logger:
         lg = logging.getLogger(name)
@@ -91,7 +91,7 @@ class ConsentScope(str, Enum):
 
 
 # Right-to-be-informed catalogue: what, why, legal basis, retention.
-COLLECTION_CATALOGUE: Dict[str, Dict[str, str]] = {
+COLLECTION_CATALOGUE: dict[str, dict[str, str]] = {
     ConsentScope.BIOMETRIC_COLLECTION.value: {
         "data": "Keystroke timing, mouse dynamics, behavioural features (no raw text).",
         "purpose": "Continuously verify the active user matches the enrolled owner.",
@@ -194,7 +194,7 @@ class ConsentLedger:
             self._conn.commit()
         return ConsentRecord(scope, granted, policy_version, ts, iso, method, note, actor)
 
-    def current(self, scope: str) -> Optional[ConsentRecord]:
+    def current(self, scope: str) -> ConsentRecord | None:
         with self._lock:
             row = self._conn.execute(
                 "SELECT scope,granted,policy_version,ts,iso,method,note,actor "
@@ -202,7 +202,7 @@ class ConsentLedger:
                 (scope,)).fetchone()
         return self._row(row) if row else None
 
-    def history(self, scope: Optional[str] = None) -> List[ConsentRecord]:
+    def history(self, scope: str | None = None) -> list[ConsentRecord]:
         with self._lock:
             if scope:
                 rows = self._conn.execute(
@@ -235,13 +235,13 @@ class ConsentLedger:
 # --------------------------------------------------------------------------- #
 class ComplianceManager:
     def __init__(self, consent_db_path: str,
-                 vault_dir: Optional[str] = None,
-                 spool_dir: Optional[str] = None,
-                 audit_path: Optional[str] = None,
-                 audit_key: Optional[bytes] = None,
-                 model_dir: Optional[str] = None,
+                 vault_dir: str | None = None,
+                 spool_dir: str | None = None,
+                 audit_path: str | None = None,
+                 audit_key: bytes | None = None,
+                 model_dir: str | None = None,
                  policy_version: str = "1.0",
-                 logger: Optional[logging.Logger] = None) -> None:
+                 logger: logging.Logger | None = None) -> None:
         self._log = logger or get_logger("neurolock.consent")
         self._ledger = ConsentLedger(consent_db_path)
         self._vault_dir = vault_dir
@@ -292,13 +292,13 @@ class ComplianceManager:
         return deco
 
     # -- transparency ---------------------------------------------------------
-    def describe_collection(self, scope: Optional[ConsentScope] = None) -> Dict[str, Any]:
+    def describe_collection(self, scope: ConsentScope | None = None) -> dict[str, Any]:
         if scope is not None:
             return {scope.value: COLLECTION_CATALOGUE.get(scope.value, {})}
         return dict(COLLECTION_CATALOGUE)
 
-    def consent_status(self) -> Dict[str, Any]:
-        out: Dict[str, Any] = {"policy_version": self.policy_version, "scopes": {}}
+    def consent_status(self) -> dict[str, Any]:
+        out: dict[str, Any] = {"policy_version": self.policy_version, "scopes": {}}
         for s in ConsentScope:
             cur = self._ledger.current(s.value)
             out["scopes"][s.value] = {
@@ -310,7 +310,7 @@ class ComplianceManager:
         return out
 
     # -- data-subject rights: ACCESS / PORTABILITY ----------------------------
-    def _manifest(self, directory: Optional[str], label: str) -> Dict[str, Any]:
+    def _manifest(self, directory: str | None, label: str) -> dict[str, Any]:
         if not directory or not os.path.isdir(directory):
             return {"present": False}
         items = []
@@ -360,10 +360,10 @@ class ComplianceManager:
         return out_path
 
     # -- data-subject rights: ERASURE -----------------------------------------
-    def delete_all_data(self, full_wipe: bool = False, delete_audit: bool = True) -> Dict[str, Any]:
+    def delete_all_data(self, full_wipe: bool = False, delete_audit: bool = True) -> dict[str, Any]:
         """GDPR right to erasure. Wipes biometric data, spool and (optionally) the
         audit log; withdraws all consent; records a tombstone of the erasure."""
-        summary: Dict[str, Any] = {"deleted": {}}
+        summary: dict[str, Any] = {"deleted": {}}
 
         # withdraw every currently-granted scope (recorded before deletion)
         withdrawn = []
@@ -403,7 +403,7 @@ class ComplianceManager:
         audit("data_erasure", **{k: str(v) for k, v in summary["deleted"].items()})
         return summary
 
-    def _wipe_dir(self, directory: Optional[str]) -> int:
+    def _wipe_dir(self, directory: str | None) -> int:
         if not directory or not os.path.isdir(directory):
             return 0
         count = 0
@@ -457,8 +457,9 @@ def _selftest() -> None:
         audit_path = os.path.join(tmp, "audit.nlog")
         audit_key = None
         try:
-            from logger import EncryptedAuditHandler
             import logging as _lg
+
+            from logger import EncryptedAuditHandler
             audit_key = os.urandom(32)
             h = EncryptedAuditHandler(audit_path, audit_key)
             for ev, fields in [("workstation_locked", {"score": 0.31}),

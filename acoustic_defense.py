@@ -47,11 +47,12 @@ Author: NeuroLock project  |  License: project-internal
 from __future__ import annotations
 
 import io
+import logging
 import math
 import time
-import logging
+from collections.abc import Sequence
 from dataclasses import dataclass, field
-from typing import Optional, List, Dict, Any, Tuple, Sequence
+from typing import Any
 
 try:
     import numpy as np
@@ -82,7 +83,7 @@ except Exception:  # pragma: no cover
     get_config = None  # type: ignore
 
 try:
-    from logger import get_logger, audit  # type: ignore
+    from logger import audit, get_logger  # type: ignore
 except Exception:  # pragma: no cover
     def get_logger(name: str = "neurolock.acoustic") -> logging.Logger:
         lg = logging.getLogger(name)
@@ -109,8 +110,8 @@ _SPOOF_LABEL = -1
 # --------------------------------------------------------------------------- #
 # MFCC signature (the per-window acoustic feature that fills M02's slots)      #
 # --------------------------------------------------------------------------- #
-def compute_acoustic_signature(audio: "np.ndarray", sr: int = 16000,
-                               n_mfcc: int = 13) -> "np.ndarray":
+def compute_acoustic_signature(audio: np.ndarray, sr: int = 16000,
+                               n_mfcc: int = 13) -> np.ndarray:
     """Window-level acoustic signature: per-coefficient mean+std of the MFCCs.
     Returns a 2*n_mfcc vector. This is what M01 computes per window (then
     discards the audio) to light up M02's reserved MFCC slots.
@@ -141,7 +142,7 @@ class AcousticScore:
     def normality(self) -> float:   # contract alias so M07 can consume it
         return self.binding
 
-    def as_dict(self) -> Dict[str, Any]:
+    def as_dict(self) -> dict[str, Any]:
         return {"binding": self.binding, "is_spoofed": self.is_spoofed,
                 "distance": self.distance, "ts": self.ts}
 
@@ -165,7 +166,7 @@ if _HAS_TORCH:
             self.fuse = nn.Sequential(
                 nn.ReLU(), nn.Linear(2 * hidden, embed_dim))
 
-        def forward(self, timing: "torch.Tensor", acoustic: "torch.Tensor") -> "torch.Tensor":
+        def forward(self, timing: torch.Tensor, acoustic: torch.Tensor) -> torch.Tensor:
             t = self.t_enc(timing)
             a = self.a_enc(acoustic)
             e = self.fuse(torch.cat([t, a], dim=-1))
@@ -196,10 +197,10 @@ class AcousticDefenseEngine:
 
     def __init__(self, timing_dim: int = 24, acoustic_dim: int = 26,
                  hidden: int = 32, embed_dim: int = 32,
-                 margin: Optional[float] = None, lr: float = 1e-3,
-                 liveness_threshold: Optional[float] = None,
-                 threshold_k: float = 2.0, device: Optional[str] = None,
-                 logger: Optional[logging.Logger] = None) -> None:
+                 margin: float | None = None, lr: float = 1e-3,
+                 liveness_threshold: float | None = None,
+                 threshold_k: float = 2.0, device: str | None = None,
+                 logger: logging.Logger | None = None) -> None:
         if not (_HAS_TORCH and _HAS_NUMPY):
             raise RuntimeError("AcousticDefenseEngine requires torch and numpy")
         self._log = logger or get_logger("neurolock.acoustic")
@@ -227,7 +228,7 @@ class AcousticDefenseEngine:
                                   self._hidden, self._embed_dim).to(self._device)
         self._triplet = _triplet_loss if _HAS_TRIPLET else _fallback_triplet
 
-        self._centroid: Optional["torch.Tensor"] = None
+        self._centroid: torch.Tensor | None = None
         self._threshold = 1.0
         self._scale = 1.0
         self._trained = False
@@ -237,7 +238,7 @@ class AcousticDefenseEngine:
         return self._centroid is not None
 
     @property
-    def metadata(self) -> Dict[str, Any]:
+    def metadata(self) -> dict[str, Any]:
         return {"version": _ARTIFACT_VERSION, "trained": self._trained,
                 "enrolled": self.is_enrolled, "timing_dim": self._timing_dim,
                 "acoustic_dim": self._acoustic_dim, "embed_dim": self._embed_dim,
@@ -245,16 +246,16 @@ class AcousticDefenseEngine:
                 "n_params": sum(p.numel() for p in self.model.parameters())}
 
     # -- tensors --------------------------------------------------------------
-    def _t(self, arr: Any) -> "torch.Tensor":
+    def _t(self, arr: Any) -> torch.Tensor:
         a = np.asarray(arr, dtype=np.float32)
         if a.ndim == 1:
             a = a[None, :]
         return torch.from_numpy(a).to(self._device)
 
     # -- spoof synthesis ------------------------------------------------------
-    def _synthesize_spoofs(self, timing: "np.ndarray", acoustic: "np.ndarray",
-                           labels: "np.ndarray", rng: "np.random.Generator"
-                           ) -> Tuple["np.ndarray", "np.ndarray"]:
+    def _synthesize_spoofs(self, timing: np.ndarray, acoustic: np.ndarray,
+                           labels: np.ndarray, rng: np.random.Generator
+                           ) -> tuple[np.ndarray, np.ndarray]:
         """From genuine pairs, build incoherent negatives: mismatched acoustics
         (replay) and zeroed acoustics (injection)."""
         n = timing.shape[0]
@@ -270,10 +271,10 @@ class AcousticDefenseEngine:
         return np.asarray(st, dtype=np.float32), np.asarray(sa, dtype=np.float32)
 
     # -- training -------------------------------------------------------------
-    def train_population(self, timing: "np.ndarray", acoustic: "np.ndarray",
+    def train_population(self, timing: np.ndarray, acoustic: np.ndarray,
                          labels: Sequence[int], epochs: int = 30,
                          batch_p: int = 8, batch_k: int = 4,
-                         verbose: bool = True) -> List[float]:
+                         verbose: bool = True) -> list[float]:
         timing = np.asarray(timing, dtype=np.float32)
         acoustic = np.asarray(acoustic, dtype=np.float32)
         labels = np.asarray(labels)
@@ -286,20 +287,20 @@ class AcousticDefenseEngine:
 
         Tt = torch.from_numpy(T).to(self._device)
         At = torch.from_numpy(A).to(self._device)
-        by: Dict[int, List[int]] = {}
+        by: dict[int, list[int]] = {}
         for i, l in enumerate(Y):
             by.setdefault(int(l), []).append(i)
         users = list(by)
 
         opt = torch.optim.Adam(self.model.parameters(), lr=self._lr)
         steps = max(1, len(Y) // (batch_p * batch_k))
-        history: List[float] = []
+        history: list[float] = []
         self.model.train()
         for epoch in range(epochs):
             ep = 0.0
             for _ in range(steps):
                 chosen = rng.choice(users, size=min(batch_p, len(users)), replace=False)
-                idx: List[int] = []
+                idx: list[int] = []
                 for u in chosen:
                     pool = by[int(u)]
                     k = min(batch_k, len(pool))
@@ -318,7 +319,7 @@ class AcousticDefenseEngine:
         return history
 
     # -- enrollment -----------------------------------------------------------
-    def enroll(self, timing: "np.ndarray", acoustic: "np.ndarray") -> None:
+    def enroll(self, timing: np.ndarray, acoustic: np.ndarray) -> None:
         self.model.eval()
         with torch.no_grad():
             emb = self.model(self._t(timing), self._t(acoustic))
@@ -347,7 +348,7 @@ class AcousticDefenseEngine:
         b = self._binding(d)
         return AcousticScore(binding=b, is_spoofed=b < self._liveness, distance=d)
 
-    def score_batch(self, timing: "np.ndarray", acoustic: "np.ndarray") -> List[AcousticScore]:
+    def score_batch(self, timing: np.ndarray, acoustic: np.ndarray) -> list[AcousticScore]:
         if self._centroid is None:
             raise RuntimeError("not enrolled - call enroll() first")
         self.model.eval()
@@ -360,7 +361,7 @@ class AcousticDefenseEngine:
             out.append(AcousticScore(binding=b, is_spoofed=b < self._liveness, distance=float(d)))
         return out
 
-    def binding_values(self, timing: "np.ndarray", acoustic: "np.ndarray") -> "np.ndarray":
+    def binding_values(self, timing: np.ndarray, acoustic: np.ndarray) -> np.ndarray:
         return np.asarray([s.binding for s in self.score_batch(timing, acoustic)], dtype=float)
 
     # -- persistence ----------------------------------------------------------
@@ -380,8 +381,8 @@ class AcousticDefenseEngine:
         return buf.getvalue()
 
     @classmethod
-    def from_bytes(cls, data: bytes, device: Optional[str] = None,
-                   logger: Optional[logging.Logger] = None) -> "AcousticDefenseEngine":
+    def from_bytes(cls, data: bytes, device: str | None = None,
+                   logger: logging.Logger | None = None) -> AcousticDefenseEngine:
         # weights_only=True blocks arbitrary-code execution during unpickling
         # (the bundle is only tensors + standard containers/primitives).
         bundle = torch.load(io.BytesIO(data), map_location="cpu", weights_only=True)
@@ -405,7 +406,7 @@ class AcousticDefenseEngine:
             fh.write(self.to_bytes())
 
     @classmethod
-    def load(cls, path: str, **kw) -> "AcousticDefenseEngine":
+    def load(cls, path: str, **kw) -> AcousticDefenseEngine:
         with open(path, "rb") as fh:
             return cls.from_bytes(fh.read(), **kw)
 
@@ -413,7 +414,7 @@ class AcousticDefenseEngine:
         vault.put_bytes(name, self.to_bytes(), content_type="torch")
 
     @classmethod
-    def load_from_vault(cls, vault: Any, name: str = "acoustic_model", **kw) -> "AcousticDefenseEngine":
+    def load_from_vault(cls, vault: Any, name: str = "acoustic_model", **kw) -> AcousticDefenseEngine:
         return cls.from_bytes(vault.get_bytes(name), **kw)
 
 
@@ -441,8 +442,8 @@ def _sample_genuine(t_mean, a_mean, per_user: int, seed: int):
 
 
 def _selftest() -> None:
-    import tempfile
     import os
+    import tempfile
 
     passed = failed = 0
 
@@ -516,7 +517,7 @@ def _selftest() -> None:
         s2 = reloaded.score(g_t[0], g_a[0]).binding
         check("save/load reproduces identical score", abs(s1 - s2) < 1e-5)
         try:
-            from vault import SecureVault, VaultConfig, DeviceKeyProvider
+            from vault import DeviceKeyProvider, SecureVault, VaultConfig
             vcfg = VaultConfig(vault_dir=os.path.join(tmp, "vault"), iterations=50_000)
             with SecureVault(vcfg, DeviceKeyProvider()) as v:
                 eng.save_to_vault(v, "acoustic_model")

@@ -38,22 +38,23 @@ Author: NeuroLock project  |  License: project-internal
 
 from __future__ import annotations
 
-import os
-import json
-import time
 import base64
+import json
+import logging
+import os
 import socket
 import sqlite3
-import logging
 import threading
+import time
 from abc import ABC, abstractmethod
+from collections.abc import Callable
 from enum import Enum
-from typing import Optional, Callable, List, Dict, Any, Tuple
+from typing import Any
 
 try:
-    from cryptography.hazmat.primitives.asymmetric import padding
-    from cryptography.hazmat.primitives import hashes, serialization
     from cryptography.exceptions import InvalidSignature
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import padding
     _HAS_CRYPTO = True
 except Exception:  # pragma: no cover
     _HAS_CRYPTO = False
@@ -70,7 +71,7 @@ except Exception:  # pragma: no cover
     get_config = None  # type: ignore
 
 try:
-    from logger import get_logger, audit  # type: ignore
+    from logger import audit, get_logger  # type: ignore
 except Exception:  # pragma: no cover
     def get_logger(name: str = "neurolock.firebase") -> logging.Logger:
         lg = logging.getLogger(name)
@@ -85,7 +86,6 @@ except Exception:  # pragma: no cover
         pass
 
 try:
-    from ghosttrace import OwnerKeyEncryptor  # type: ignore
     _HAS_ENCRYPTOR = True
 except Exception:  # pragma: no cover
     _HAS_ENCRYPTOR = False
@@ -101,7 +101,7 @@ class CommandAction(str, Enum):
     PING = "ping"
 
 
-def _canonical(command: Dict[str, Any]) -> bytes:
+def _canonical(command: dict[str, Any]) -> bytes:
     return json.dumps(command, sort_keys=True, separators=(",", ":")).encode("utf-8")
 
 
@@ -115,7 +115,7 @@ class CommandVerifier:
         self._max_age = float(max_age_s)
         self._seen: set = set()
 
-    def verify(self, command: Dict[str, Any], signature_b64: str) -> bool:
+    def verify(self, command: dict[str, Any], signature_b64: str) -> bool:
         cid = command.get("id")
         if cid is None or cid in self._seen:
             return False                                  # replay / missing id
@@ -133,7 +133,7 @@ class CommandVerifier:
         return True
 
     @staticmethod
-    def sign(command: Dict[str, Any], owner_private_key_pem: bytes) -> str:
+    def sign(command: dict[str, Any], owner_private_key_pem: bytes) -> str:
         """Owner side (phone): sign a command with the private key."""
         priv = serialization.load_pem_private_key(owner_private_key_pem, password=None)
         sig = priv.sign(_canonical(command),
@@ -150,13 +150,13 @@ class CloudBackend(ABC):
     @abstractmethod
     def is_online(self) -> bool: ...
     @abstractmethod
-    def push(self, path: str, data: Dict[str, Any]) -> None: ...
+    def push(self, path: str, data: dict[str, Any]) -> None: ...
     @abstractmethod
     def upload_blob(self, name: str, blob: bytes) -> None: ...
     @abstractmethod
-    def get_device_status(self) -> Dict[str, Any]: ...
+    def get_device_status(self) -> dict[str, Any]: ...
     @abstractmethod
-    def fetch_commands(self) -> List[Tuple[Dict[str, Any], str]]: ...
+    def fetch_commands(self) -> list[tuple[dict[str, Any], str]]: ...
     @abstractmethod
     def ack_command(self, command_id: str) -> None: ...
 
@@ -167,16 +167,16 @@ class InMemoryBackend(CloudBackend):
     def __init__(self, device_id: str = "device") -> None:
         self.device_id = device_id
         self.online = True
-        self.alerts: Dict[str, Any] = {}
-        self.blobs: Dict[str, bytes] = {}
-        self.status: Dict[str, Any] = {"stolen": False}
-        self._commands: List[Dict[str, Any]] = []
+        self.alerts: dict[str, Any] = {}
+        self.blobs: dict[str, bytes] = {}
+        self.status: dict[str, Any] = {"stolen": False}
+        self._commands: list[dict[str, Any]] = []
         self._acked: set = set()
 
     def is_online(self) -> bool:
         return self.online
 
-    def push(self, path: str, data: Dict[str, Any]) -> None:
+    def push(self, path: str, data: dict[str, Any]) -> None:
         if not self.online:
             raise ConnectionError("offline")
         self.alerts[path] = data
@@ -186,12 +186,12 @@ class InMemoryBackend(CloudBackend):
             raise ConnectionError("offline")
         self.blobs[name] = blob
 
-    def get_device_status(self) -> Dict[str, Any]:
+    def get_device_status(self) -> dict[str, Any]:
         if not self.online:
             raise ConnectionError("offline")
         return dict(self.status)
 
-    def fetch_commands(self) -> List[Tuple[Dict[str, Any], str]]:
+    def fetch_commands(self) -> list[tuple[dict[str, Any], str]]:
         if not self.online:
             raise ConnectionError("offline")
         return [(c["command"], c["signature"]) for c in self._commands
@@ -204,7 +204,7 @@ class InMemoryBackend(CloudBackend):
     def set_stolen(self, stolen: bool) -> None:
         self.status["stolen"] = stolen
 
-    def add_command(self, command: Dict[str, Any], signature: str) -> None:
+    def add_command(self, command: dict[str, Any], signature: str) -> None:
         self._commands.append({"command": command, "signature": signature})
 
 
@@ -228,7 +228,7 @@ class FirebaseBackend(CloudBackend):  # pragma: no cover - needs real Firebase
         except Exception:
             return False
 
-    def push(self, path: str, data: Dict[str, Any]) -> None:
+    def push(self, path: str, data: dict[str, Any]) -> None:
         self._db.reference(f"{self._base}/{path}").set(data)
 
     def upload_blob(self, name: str, blob: bytes) -> None:
@@ -236,10 +236,10 @@ class FirebaseBackend(CloudBackend):  # pragma: no cover - needs real Firebase
         self._db.reference(f"{self._base}/tracking/{name}").set(
             {"b64": base64.b64encode(blob).decode("ascii"), "ts": time.time()})
 
-    def get_device_status(self) -> Dict[str, Any]:
+    def get_device_status(self) -> dict[str, Any]:
         return self._db.reference(f"{self._base}/status").get() or {}
 
-    def fetch_commands(self) -> List[Tuple[Dict[str, Any], str]]:
+    def fetch_commands(self) -> list[tuple[dict[str, Any], str]]:
         raw = self._db.reference(f"{self._base}/commands").get() or {}
         out = []
         for _key, val in raw.items():
@@ -266,7 +266,7 @@ class OutboundQueue:
                 attempts INTEGER DEFAULT 0, created REAL)""")
         self._conn.commit()
 
-    def enqueue(self, kind: str, payload: bytes, meta: Dict[str, Any]) -> int:
+    def enqueue(self, kind: str, payload: bytes, meta: dict[str, Any]) -> int:
         with self._lock:
             cur = self._conn.execute(
                 "INSERT INTO outbound (kind,payload,meta,attempts,created) VALUES (?,?,?,0,?)",
@@ -274,7 +274,7 @@ class OutboundQueue:
             self._conn.commit()
             return cur.lastrowid
 
-    def pending(self, limit: int = 50) -> List[Dict[str, Any]]:
+    def pending(self, limit: int = 50) -> list[dict[str, Any]]:
         with self._lock:
             rows = self._conn.execute(
                 "SELECT id,kind,payload,meta,attempts,created FROM outbound "
@@ -307,15 +307,15 @@ class OutboundQueue:
 # Bridge                                                                      #
 # --------------------------------------------------------------------------- #
 class FirebaseBridge:
-    def __init__(self, config: Optional[Any] = None,
-                 backend: Optional[CloudBackend] = None,
-                 encryptor: Optional[Any] = None,
-                 command_verifier: Optional[CommandVerifier] = None,
-                 spool_dir: Optional[str] = None,
-                 queue_path: Optional[str] = None,
-                 device_id: Optional[str] = None,
-                 time_fn: Optional[Callable[[], float]] = None,
-                 logger: Optional[logging.Logger] = None) -> None:
+    def __init__(self, config: Any | None = None,
+                 backend: CloudBackend | None = None,
+                 encryptor: Any | None = None,
+                 command_verifier: CommandVerifier | None = None,
+                 spool_dir: str | None = None,
+                 queue_path: str | None = None,
+                 device_id: str | None = None,
+                 time_fn: Callable[[], float] | None = None,
+                 logger: logging.Logger | None = None) -> None:
         self._log = logger or get_logger("neurolock.firebase")
         if config is None and get_config is not None:
             try:
@@ -335,18 +335,18 @@ class FirebaseBridge:
             qp = os.path.join(os.path.expanduser("~"), ".neurolock", "outbound.sqlite")
         self._queue = OutboundQueue(qp)
 
-        self._cached_status: Dict[str, Any] = {"stolen": False}
-        self._handlers: Dict[str, Callable[[Dict[str, Any]], None]] = {}
+        self._cached_status: dict[str, Any] = {"stolen": False}
+        self._handlers: dict[str, Callable[[dict[str, Any]], None]] = {}
         self._sync_interval = float(getattr(self._cfg, "sync_interval_s", 5.0)) if self._cfg else 5.0
 
-        self._thread: Optional[threading.Thread] = None
+        self._thread: threading.Thread | None = None
         self._stop = threading.Event()
 
         self.stats = {"alerts_sent": 0, "blobs_sent": 0, "commands_executed": 0,
                       "commands_rejected": 0, "sync_cycles": 0}
 
     # -- upstream -------------------------------------------------------------
-    def push_alert(self, kind: str, data: Dict[str, Any]) -> int:
+    def push_alert(self, kind: str, data: dict[str, Any]) -> int:
         """Enqueue an alert (encrypted to the owner) for durable, retried upload."""
         payload = json.dumps(data).encode("utf-8")
         if self._encryptor is not None:
@@ -363,11 +363,11 @@ class FirebaseBridge:
         return bool(self._cached_status.get("stolen", False))
 
     def register_command_handler(self, action: CommandAction,
-                                 handler: Callable[[Dict[str, Any]], None]) -> None:
+                                 handler: Callable[[dict[str, Any]], None]) -> None:
         self._handlers[action.value] = handler
 
     # -- sync cycle -----------------------------------------------------------
-    def force_sync(self) -> Dict[str, int]:
+    def force_sync(self) -> dict[str, int]:
         result = {"sent": 0, "failed": 0, "blobs": 0, "commands": 0}
         if self._backend is None or not self._backend.is_online():
             return result                                    # queued items wait
@@ -416,7 +416,7 @@ class FirebaseBridge:
             pass
         return result
 
-    def _handle_command(self, command: Dict[str, Any], signature: str) -> int:
+    def _handle_command(self, command: dict[str, Any], signature: str) -> int:
         action = command.get("action")
         cid = command.get("id")
         if self._verifier is not None and not self._verifier.verify(command, signature):
@@ -462,7 +462,7 @@ class FirebaseBridge:
             self._thread.join(timeout=3.0)
         self._queue.close()
 
-    def status(self) -> Dict[str, Any]:
+    def status(self) -> dict[str, Any]:
         return {"device": self._device_id, "queued": self._queue.count(),
                 "cloud_stolen_flag": self.status_provider(), **self.stats}
 

@@ -36,10 +36,11 @@ Author: NeuroLock project  |  License: project-internal
 
 from __future__ import annotations
 
-import math
 import logging
+import math
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Optional, List, Dict, Any, Sequence, Mapping, Union
+from typing import Any
 
 try:
     import numpy as np
@@ -56,7 +57,7 @@ except Exception:  # pragma: no cover
     get_config = None  # type: ignore
 
 try:
-    from logger import get_logger, audit  # type: ignore
+    from logger import audit, get_logger  # type: ignore
 except Exception:  # pragma: no cover
     def get_logger(name: str = "neurolock.liveness") -> logging.Logger:
         lg = logging.getLogger(name)
@@ -83,14 +84,14 @@ except Exception:  # pragma: no cover
 class LivenessResult:
     liveness: float                 # [0,1], 1 = clearly live human
     is_synthetic: bool
-    checks: Dict[str, float] = field(default_factory=dict)
-    reasons: List[str] = field(default_factory=list)
+    checks: dict[str, float] = field(default_factory=dict)
+    reasons: list[str] = field(default_factory=list)
 
     @property
     def normality(self) -> float:   # contract alias for M07
         return self.liveness
 
-    def as_dict(self) -> Dict[str, Any]:
+    def as_dict(self) -> dict[str, Any]:
         return {"liveness": self.liveness, "is_synthetic": self.is_synthetic,
                 "checks": self.checks, "reasons": self.reasons}
 
@@ -99,7 +100,7 @@ def _clamp01(x: float) -> float:
     return max(0.0, min(1.0, x))
 
 
-def _normalized_entropy(values: "np.ndarray", bins: int = 10) -> float:
+def _normalized_entropy(values: np.ndarray, bins: int = 10) -> float:
     """Shannon entropy of a value distribution, normalised to [0,1]. Identical
     values -> 0 (single bin); spread values -> toward 1."""
     if values.size < 2:
@@ -120,14 +121,14 @@ def _normalized_entropy(values: "np.ndarray", bins: int = 10) -> float:
 class LivenessDetector:
     """Statistical bot / synthetic-input detector."""
 
-    def __init__(self, linearity_threshold: Optional[float] = None,
-                 min_jitter: Optional[float] = None,
-                 max_superhuman_rate_hz: Optional[float] = None,
+    def __init__(self, linearity_threshold: float | None = None,
+                 min_jitter: float | None = None,
+                 max_superhuman_rate_hz: float | None = None,
                  flag_threshold: float = 0.5,
                  min_path_px: float = 30.0,
                  expected_velocity_cov: float = 0.3,
                  expected_iki_cov: float = 0.3,
-                 logger: Optional[logging.Logger] = None) -> None:
+                 logger: logging.Logger | None = None) -> None:
         if not _HAS_NUMPY:
             raise RuntimeError("LivenessDetector requires numpy")
         self._log = logger or get_logger("neurolock.liveness")
@@ -150,7 +151,7 @@ class LivenessDetector:
 
     # -- mouse ---------------------------------------------------------------
     def check_mouse_trajectory(self, xs: Sequence[float], ys: Sequence[float],
-                               ts: Sequence[float]) -> Optional[Dict[str, Any]]:
+                               ts: Sequence[float]) -> dict[str, Any] | None:
         xs = np.asarray(xs, dtype=float)
         ys = np.asarray(ys, dtype=float)
         ts = np.asarray(ts, dtype=float)
@@ -195,7 +196,7 @@ class LivenessDetector:
 
     # -- keystrokes ----------------------------------------------------------
     def check_keystrokes(self, press_ts: Sequence[float],
-                         release_ts: Optional[Sequence[float]] = None) -> Optional[Dict[str, Any]]:
+                         release_ts: Sequence[float] | None = None) -> dict[str, Any] | None:
         ts = np.sort(np.asarray(press_ts, dtype=float))
         if ts.size < 4:
             return None
@@ -226,13 +227,13 @@ class LivenessDetector:
                 "superhuman": superhuman, "impossible": impossible}
 
     # -- combined analysis ----------------------------------------------------
-    def analyze(self, mouse_trajectories: Optional[Sequence] = None,
-                keystroke_press_ts: Optional[Sequence[float]] = None,
-                keystroke_release_ts: Optional[Sequence[float]] = None) -> LivenessResult:
-        checks: Dict[str, float] = {}
-        reasons: List[str] = []
+    def analyze(self, mouse_trajectories: Sequence | None = None,
+                keystroke_press_ts: Sequence[float] | None = None,
+                keystroke_release_ts: Sequence[float] | None = None) -> LivenessResult:
+        checks: dict[str, float] = {}
+        reasons: list[str] = []
         hard_fail = False
-        parts: List[float] = []
+        parts: list[float] = []
 
         if mouse_trajectories:
             mscores = []
@@ -277,11 +278,11 @@ class LivenessDetector:
                               checks=checks, reasons=reasons)
 
     # -- M02 feature-window path (lighter; uses aggregated features) ----------
-    def check_feature_window(self, features: Union[Mapping[str, float], Any]) -> LivenessResult:
+    def check_feature_window(self, features: Mapping[str, float] | Any) -> LivenessResult:
         """Best-effort liveness from M02's aggregated features (no raw trajectory).
         Accepts a {name: value} mapping or an object with a `.vector` (zipped with
         M02's FEATURE_NAMES)."""
-        def get(name: str) -> Optional[float]:
+        def get(name: str) -> float | None:
             if isinstance(features, Mapping):
                 v = features.get(name)
                 return float(v) if v is not None else None
@@ -292,9 +293,9 @@ class LivenessDetector:
                     return None
             return None
 
-        checks: Dict[str, float] = {}
-        reasons: List[str] = []
-        parts: List[float] = []
+        checks: dict[str, float] = {}
+        reasons: list[str] = []
+        parts: list[float] = []
 
         ml = get("mouse_linearity")
         if ml is not None:

@@ -85,6 +85,17 @@ module's self-test / the new pytest suite passes on Windows 11 + Python 3.11.9.
 - `docs/CODE_REVIEW.md` + `docs/audit_findings.json` — the full 208-finding
   audit this release is based on.
 
+### Modernization (applied repo-wide)
+
+- **Typing modernized to PEP 585/604** across all modules via `ruff check --fix`
+  (789 auto-fixes): `Dict`/`List`/`Tuple` → `dict`/`list`/`tuple`,
+  `Optional[X]` → `X | None`, unquoted annotations, sorted imports, removed
+  unused imports. `ruff check .` is now **clean**. The remaining stylistic rules
+  (compact self-test statements, intentional `try/except` guards) are an
+  explicitly-documented accepted baseline in `pyproject.toml`, to ratchet up over
+  time. CI runs Ruff lint as a hard gate; format and mypy are advisory during the
+  ramp.
+
 ### Known / deferred (documented, not yet changed)
 
 See `docs/CODE_REVIEW.md` for the complete list. Notable items left for a
@@ -92,5 +103,5 @@ follow-up (they need broader refactoring, hardware, or a design decision):
 input-hook back-pressure and unbounded `_pending_press` growth in `collector.py`;
 thread-safety hardening in `feature_extractor`/`enrollment`/`firebase_bridge`;
 crash-atomic `vault.rekey`; DPAPI/ACL protection of the privacy salt on Windows;
-consent version-scoping policy; and repo-wide typing modernization via
-`ruff check --fix` (config is in place).
+and consent version-scoping policy. (Repo-wide typing modernization is now
+**done** — see above.)

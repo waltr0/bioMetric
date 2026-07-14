@@ -52,12 +52,13 @@ Author: NeuroLock project  |  License: project-internal
 
 from __future__ import annotations
 
-import time
 import logging
-from enum import Enum
+import time
 from collections import Counter
-from dataclasses import dataclass, field
-from typing import Optional, Callable, List, Dict, Any
+from collections.abc import Callable
+from dataclasses import dataclass
+from enum import Enum
+from typing import Any
 
 try:
     import numpy as np
@@ -74,7 +75,7 @@ except Exception:  # pragma: no cover
     get_config = None  # type: ignore
 
 try:
-    from logger import get_logger, audit  # type: ignore
+    from logger import audit, get_logger  # type: ignore
 except Exception:  # pragma: no cover
     def get_logger(name: str = "neurolock.enrollment") -> logging.Logger:
         lg = logging.getLogger(name)
@@ -89,7 +90,7 @@ except Exception:  # pragma: no cover
         pass
 
 try:
-    from stdat import windows_to_sequences, SequenceBuffer  # type: ignore
+    from stdat import SequenceBuffer, windows_to_sequences  # type: ignore
     _HAS_STDAT_HELPERS = True
 except Exception:  # pragma: no cover
     _HAS_STDAT_HELPERS = False
@@ -115,12 +116,12 @@ class EnrollmentOrchestrator:
     """Drives the 3-phase enrollment ramp and wires the trained models into M07."""
 
     def __init__(self, baseline_engine: Any, trust_engine: Any,
-                 stdat_engine: Optional[Any] = None,
-                 vault: Optional[Any] = None,
-                 config: Optional[Any] = None,
-                 time_fn: Optional[Callable[[], float]] = None,
-                 on_phase_change: Optional[Callable[[str, str], None]] = None,
-                 logger: Optional[logging.Logger] = None) -> None:
+                 stdat_engine: Any | None = None,
+                 vault: Any | None = None,
+                 config: Any | None = None,
+                 time_fn: Callable[[], float] | None = None,
+                 on_phase_change: Callable[[str, str], None] | None = None,
+                 logger: logging.Logger | None = None) -> None:
         if not _HAS_NUMPY:
             raise RuntimeError("EnrollmentOrchestrator requires numpy")
         self._log = logger or get_logger("neurolock.enrollment")
@@ -149,8 +150,8 @@ class EnrollmentOrchestrator:
         self._base_threshold_k = float(getattr(self._stdat, "_threshold_k", 2.0)) \
             if self._stdat is not None else 2.0
 
-        self._windows: List["np.ndarray"] = []
-        self._scores: List[float] = []
+        self._windows: list[np.ndarray] = []
+        self._scores: list[float] = []
         self._seq_buffer = None
         if self._stdat is not None and _HAS_STDAT_HELPERS:
             self._seq_buffer = SequenceBuffer(self._stdat.seq_len)
@@ -186,8 +187,8 @@ class EnrollmentOrchestrator:
 
         self._maybe_transition()
 
-    def observe_context(self, ssid_hash: Optional[str] = None,
-                        bt_hashes: Optional[List[str]] = None) -> None:
+    def observe_context(self, ssid_hash: str | None = None,
+                        bt_hashes: list[str] | None = None) -> None:
         """Record current Layer-E context so consistently-present devices can be
         learned as the user's known (trust-bonus) devices."""
         self._context_obs += 1
@@ -207,7 +208,7 @@ class EnrollmentOrchestrator:
         self._maybe_transition()
 
     # -- scoring during enrollment -------------------------------------------
-    def _score_and_submit(self, window: Any, vec: "np.ndarray") -> None:
+    def _score_and_submit(self, window: Any, vec: np.ndarray) -> None:
         score_obj = None
         if (self._active_scorer == "stdat" and self._stdat is not None
                 and self._stdat.is_enrolled and self._seq_buffer is not None):
@@ -333,7 +334,7 @@ class EnrollmentOrchestrator:
         self._safe_save()
 
     # -- helpers --------------------------------------------------------------
-    def _frequent(self, counts: Counter, ratio: float = 0.3) -> List[str]:
+    def _frequent(self, counts: Counter, ratio: float = 0.3) -> list[str]:
         if self._context_obs <= 0:
             return []
         return [h for h, c in counts.items() if c / self._context_obs >= ratio]
@@ -362,7 +363,7 @@ class EnrollmentOrchestrator:
     def active_scorer(self) -> str:
         return self._active_scorer
 
-    def get_progress(self) -> Dict[str, Any]:
+    def get_progress(self) -> dict[str, Any]:
         days = self._elapsed_days()
         total_days = self._cfg.passive_days + self._cfg.semiactive_days
         min_w = int(self._cfg.min_windows_for_training)
@@ -382,7 +383,7 @@ class EnrollmentOrchestrator:
         }
 
     # -- persistence (vault-backed resume) ------------------------------------
-    def _state_dict(self) -> Dict[str, Any]:
+    def _state_dict(self) -> dict[str, Any]:
         return {
             "phase": self._phase.value,
             "start_time": self._start_time,
@@ -397,7 +398,7 @@ class EnrollmentOrchestrator:
             "n_windows": len(self._windows),
         }
 
-    def save_state(self, vault: Optional[Any] = None) -> None:
+    def save_state(self, vault: Any | None = None) -> None:
         vault = vault or self._vault
         if vault is None:
             return
@@ -421,7 +422,7 @@ class EnrollmentOrchestrator:
         except Exception as exc:  # pragma: no cover
             self._log.warning("enrollment auto-save failed: %s", exc)
 
-    def load_state(self, vault: Optional[Any] = None) -> bool:
+    def load_state(self, vault: Any | None = None) -> bool:
         """Resume a prior enrollment. Returns True if state was found."""
         vault = vault or self._vault
         if vault is None:
@@ -503,8 +504,8 @@ class _FallbackEnrollmentConfig:
 # Self-test                                                                   #
 # --------------------------------------------------------------------------- #
 def _selftest() -> None:
-    import tempfile
     import os
+    import tempfile
 
     passed = failed = 0
 
@@ -530,8 +531,9 @@ def _selftest() -> None:
     stdat = None
     seq_len = 6
     try:
-        from stdat import STDATEngine, _make_users, _sample
         import numpy as _np
+
+        from stdat import STDATEngine, _make_users, _sample
         dim = None
         try:
             from feature_extractor import FEATURE_DIM as dim
@@ -566,7 +568,7 @@ def _selftest() -> None:
         return (user_mean + rng.standard_normal(len(user_mean)).astype(np.float32))
 
     with tempfile.TemporaryDirectory() as tmp:
-        from vault import SecureVault, VaultConfig, DeviceKeyProvider
+        from vault import DeviceKeyProvider, SecureVault, VaultConfig
         vcfg = VaultConfig(vault_dir=os.path.join(tmp, "vault"), iterations=50_000)
         vault = SecureVault(vcfg, DeviceKeyProvider()).unlock()
 

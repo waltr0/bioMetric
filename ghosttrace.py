@@ -45,22 +45,23 @@ Author: NeuroLock project  |  License: project-internal
 
 from __future__ import annotations
 
-import os
-import json
-import time
 import base64
-import socket
-import platform
-import threading
-import subprocess
+import json
 import logging
+import os
+import platform
+import socket
+import subprocess
+import threading
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
 from enum import Enum
-from dataclasses import dataclass, field
-from typing import Optional, Callable, List, Dict, Any
+from typing import Any
 
 try:
-    from cryptography.hazmat.primitives.asymmetric import rsa, padding
     from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import padding, rsa
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
     _HAS_CRYPTO = True
 except Exception:  # pragma: no cover
@@ -81,7 +82,7 @@ except Exception:  # pragma: no cover
     get_config = None  # type: ignore
 
 try:
-    from logger import get_logger, audit  # type: ignore
+    from logger import audit, get_logger  # type: ignore
 except Exception:  # pragma: no cover
     def get_logger(name: str = "neurolock.ghosttrace") -> logging.Logger:
         lg = logging.getLogger(name)
@@ -153,7 +154,7 @@ class WifiScanner:
     when unavailable so geolocation can fall back to IP-based location."""
 
     @staticmethod
-    def scan() -> List[Dict[str, Any]]:
+    def scan() -> list[dict[str, Any]]:
         sysname = platform.system()
         try:
             if sysname == "Windows":
@@ -167,7 +168,7 @@ class WifiScanner:
         return []
 
     @staticmethod
-    def _scan_windows() -> List[Dict[str, Any]]:
+    def _scan_windows() -> list[dict[str, Any]]:
         out = subprocess.check_output(["netsh", "wlan", "show", "networks", "mode=bssid"],
                                       text=True, stderr=subprocess.DEVNULL)
         aps, bssid = [], None
@@ -183,7 +184,7 @@ class WifiScanner:
         return aps
 
     @staticmethod
-    def _scan_linux() -> List[Dict[str, Any]]:
+    def _scan_linux() -> list[dict[str, Any]]:
         out = subprocess.check_output(["nmcli", "-t", "-f", "BSSID,SIGNAL", "dev", "wifi"],
                                       text=True, stderr=subprocess.DEVNULL)
         aps = []
@@ -199,7 +200,7 @@ class WifiScanner:
         return aps
 
     @staticmethod
-    def _scan_macos() -> List[Dict[str, Any]]:
+    def _scan_macos() -> list[dict[str, Any]]:
         airport = ("/System/Library/PrivateFrameworks/Apple80211.framework/"
                    "Versions/Current/Resources/airport")
         out = subprocess.check_output([airport, "-s"], text=True, stderr=subprocess.DEVNULL)
@@ -221,17 +222,17 @@ class GeoLocator:
     for a successor (BeaconDB, Google Geolocation API, ...) or inject `http_post`.
     """
 
-    def __init__(self, provider_url: Optional[str] = None, api_key: Optional[str] = None,
-                 scanner: Optional[Any] = None,
-                 http_post: Optional[Callable[[Dict[str, Any]], Optional[Dict[str, Any]]]] = None,
-                 logger: Optional[logging.Logger] = None) -> None:
+    def __init__(self, provider_url: str | None = None, api_key: str | None = None,
+                 scanner: Any | None = None,
+                 http_post: Callable[[dict[str, Any]], dict[str, Any] | None] | None = None,
+                 logger: logging.Logger | None = None) -> None:
         self._url = provider_url
         self._api_key = api_key
         self._scanner = scanner or WifiScanner
         self._http_post = http_post
         self._log = logger or get_logger("neurolock.ghosttrace")
 
-    def locate(self) -> Optional[Dict[str, Any]]:
+    def locate(self) -> dict[str, Any] | None:
         aps = self._scanner.scan()
         payload = {"wifiAccessPoints": [{"macAddress": ap["bssid"],
                                          "signalStrength": ap["signal"]} for ap in aps]}
@@ -244,7 +245,7 @@ class GeoLocator:
         return {"lat": loc["lat"], "lon": loc.get("lng", loc.get("lon")),
                 "accuracy": resp.get("accuracy"), "aps": len(aps), "ts": time.time()}
 
-    def _post(self, payload: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    def _post(self, payload: dict[str, Any]) -> dict[str, Any] | None:
         if self._http_post is not None:
             return self._http_post(payload)
         if not self._url:
@@ -273,7 +274,7 @@ class WebcamCapture:
     def available(self) -> bool:
         return _HAS_CV2
 
-    def capture(self) -> Optional[bytes]:
+    def capture(self) -> bytes | None:
         """Grab a single JPEG frame. The hardware LED lights as normal."""
         if not _HAS_CV2:
             return None
@@ -296,7 +297,7 @@ class WebcamCapture:
 # Uploaders                                                                   #
 # --------------------------------------------------------------------------- #
 class UploaderBase:
-    def upload(self, blob: bytes, meta: Optional[Dict[str, Any]] = None) -> Any:
+    def upload(self, blob: bytes, meta: dict[str, Any] | None = None) -> Any:
         raise NotImplementedError
 
 
@@ -307,14 +308,14 @@ class LocalSpoolUploader(UploaderBase):
         self._dir = spool_dir
         os.makedirs(spool_dir, exist_ok=True)
 
-    def upload(self, blob: bytes, meta: Optional[Dict[str, Any]] = None) -> str:
+    def upload(self, blob: bytes, meta: dict[str, Any] | None = None) -> str:
         name = f"{int(time.time()*1000)}_{os.urandom(4).hex()}.gtb"
         path = os.path.join(self._dir, name)
         with open(path, "wb") as fh:
             fh.write(blob)
         return path
 
-    def pending(self) -> List[str]:
+    def pending(self) -> list[str]:
         return [os.path.join(self._dir, f) for f in sorted(os.listdir(self._dir))
                 if f.endswith(".gtb")]
 
@@ -333,15 +334,15 @@ class TheftStatus(str, Enum):
 class GhostTraceAgent:
     """Consent-gated anti-theft agent with a DORMANT/STOLEN state machine."""
 
-    def __init__(self, config: Optional[Any] = None,
-                 encryptor: Optional[OwnerKeyEncryptor] = None,
-                 geo_locator: Optional[GeoLocator] = None,
-                 webcam: Optional[WebcamCapture] = None,
-                 uploader: Optional[UploaderBase] = None,
-                 status_provider: Optional[Callable[[], bool]] = None,
+    def __init__(self, config: Any | None = None,
+                 encryptor: OwnerKeyEncryptor | None = None,
+                 geo_locator: GeoLocator | None = None,
+                 webcam: WebcamCapture | None = None,
+                 uploader: UploaderBase | None = None,
+                 status_provider: Callable[[], bool] | None = None,
                  webcam_consent: bool = False,
-                 time_fn: Optional[Callable[[], float]] = None,
-                 logger: Optional[logging.Logger] = None) -> None:
+                 time_fn: Callable[[], float] | None = None,
+                 logger: logging.Logger | None = None) -> None:
         self._log = logger or get_logger("neurolock.ghosttrace")
         if config is None and get_config is not None:
             try:
@@ -362,12 +363,12 @@ class GhostTraceAgent:
 
         self._state = TheftStatus.DORMANT
         self._running = False
-        self._tracking_thread: Optional[threading.Thread] = None
-        self._tracking_stop: Optional[threading.Event] = None
-        self._watchdog_thread: Optional[threading.Thread] = None
+        self._tracking_thread: threading.Thread | None = None
+        self._tracking_stop: threading.Event | None = None
+        self._watchdog_thread: threading.Thread | None = None
         self._watchdog_stop = threading.Event()
         self._last_heartbeat = self._now()
-        self._stolen_since: Optional[float] = None
+        self._stolen_since: float | None = None
 
         self.stats = {"pings": 0, "webcam_frames": 0, "uploads": 0,
                       "watchdog_restarts": 0, "geo_failures": 0}
@@ -414,8 +415,8 @@ class GhostTraceAgent:
             self._log.warning("status poll failed: %s", exc)
 
     # -- capture + upload -----------------------------------------------------
-    def _capture_and_upload(self) -> Optional[bytes]:
-        record: Dict[str, Any] = {
+    def _capture_and_upload(self) -> bytes | None:
+        record: dict[str, Any] = {
             "type": "track", "ts": time.time(),
             "host": socket.gethostname(), "state": self._state.value,
         }
@@ -511,7 +512,7 @@ class GhostTraceAgent:
         self._log.info("GhostTrace stopped")
 
     # -- introspection --------------------------------------------------------
-    def status(self) -> Dict[str, Any]:
+    def status(self) -> dict[str, Any]:
         return {"state": self._state.value, "running": self._running,
                 "webcam_consent": self._webcam_consent,
                 "stolen_since": self._stolen_since, **self.stats}
@@ -581,7 +582,6 @@ def _selftest() -> None:
             return b"\xff\xd8\xff\xe0MOCKJPEGDATA\xff\xd9"
 
     # config: enabled, fast stolen interval for the loop test
-    from dataclasses import replace
     cfg = _FallbackGhostConfig(enabled=True, stolen_ping_interval_s=0.05,
                                normal_ping_interval_s=0.05, watchdog_heartbeat_s=0.05)
 

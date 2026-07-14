@@ -43,8 +43,8 @@ import json
 import math
 import os
 import time
-from dataclasses import asdict, dataclass, field
-from typing import Callable, Dict, List, Optional, Sequence, Tuple
+from collections.abc import Callable, Sequence
+from dataclasses import asdict, dataclass
 
 import numpy as np
 
@@ -66,7 +66,7 @@ try:
 except Exception:  # pragma: no cover
     import logging
 
-    def get_logger(name: str = "neurolock.eval") -> "logging.Logger":
+    def get_logger(name: str = "neurolock.eval") -> logging.Logger:
         lg = logging.getLogger(name)
         if not lg.handlers:
             logging.basicConfig(level=logging.INFO,
@@ -109,7 +109,7 @@ class Curves:
     roc_fpr: np.ndarray
     roc_tpr: np.ndarray
 
-    def to_serialisable(self) -> Dict[str, List[float]]:
+    def to_serialisable(self) -> dict[str, list[float]]:
         return {
             "thresholds": self.thresholds.tolist(),
             "far": self.far.tolist(),
@@ -167,8 +167,8 @@ class AblationRow:
 @dataclass
 class ComparisonRow:
     system: str
-    eer_percent: Optional[float]
-    ttd_actions: Optional[float]
+    eer_percent: float | None
+    ttd_actions: float | None
     modality: str
     source: str
 
@@ -177,7 +177,7 @@ class ComparisonRow:
 # Core metric primitives (pure numpy; the trustworthy foundation)              #
 # --------------------------------------------------------------------------- #
 def far_frr_curve(genuine: np.ndarray, impostor: np.ndarray,
-                  thresholds: Optional[np.ndarray] = None) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+                  thresholds: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Return (thresholds, FAR, FRR). accept iff score >= threshold.
     FAR = P(impostor accepted); FRR = P(genuine rejected)."""
     genuine = np.asarray(genuine, dtype=float).ravel()
@@ -194,7 +194,7 @@ def far_frr_curve(genuine: np.ndarray, impostor: np.ndarray,
     return thresholds, far, frr
 
 
-def equal_error_rate(genuine: np.ndarray, impostor: np.ndarray) -> Tuple[float, float, float, float]:
+def equal_error_rate(genuine: np.ndarray, impostor: np.ndarray) -> tuple[float, float, float, float]:
     """Compute EER via the FAR/FRR crossover with linear interpolation.
     Returns (eer, threshold_at_eer, far_at_eer, frr_at_eer)."""
     thr, far, frr = far_frr_curve(genuine, impostor)
@@ -218,7 +218,7 @@ def equal_error_rate(genuine: np.ndarray, impostor: np.ndarray) -> Tuple[float, 
     return eer, t, far_e, frr_e
 
 
-def roc_curve(genuine: np.ndarray, impostor: np.ndarray) -> Tuple[np.ndarray, np.ndarray, float]:
+def roc_curve(genuine: np.ndarray, impostor: np.ndarray) -> tuple[np.ndarray, np.ndarray, float]:
     """Return (fpr, tpr, auc). TPR = genuine accepted; FPR = impostor accepted."""
     genuine = np.asarray(genuine, dtype=float).ravel()
     impostor = np.asarray(impostor, dtype=float).ravel()
@@ -241,7 +241,7 @@ def d_prime(genuine: np.ndarray, impostor: np.ndarray) -> float:
     return float((g.mean() - i.mean()) / denom)
 
 
-def det_curve(genuine: np.ndarray, impostor: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+def det_curve(genuine: np.ndarray, impostor: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """Return (far, frr) sorted by FAR — the Detection Error Tradeoff points."""
     thr, far, frr = far_frr_curve(genuine, impostor)
     order = np.argsort(far)
@@ -258,7 +258,7 @@ class BiometricEvaluator:
         self._log = logger or get_logger()
 
     def evaluate(self, genuine: Sequence[float],
-                 impostor: Sequence[float]) -> Tuple[BiometricMetrics, Curves]:
+                 impostor: Sequence[float]) -> tuple[BiometricMetrics, Curves]:
         g = np.asarray(genuine, dtype=float).ravel()
         i = np.asarray(impostor, dtype=float).ravel()
         if g.size == 0 or i.size == 0:
@@ -341,7 +341,7 @@ class TimeToDetectEvaluator:
         eng.reset(now=0.0)
         return eng, state
 
-    def _windows_to_lock(self, score_sampler: Callable[[], float]) -> Optional[int]:
+    def _windows_to_lock(self, score_sampler: Callable[[], float]) -> int | None:
         eng, state = self._new_engine()
         for w in range(1, self._max + 1):
             eng.submit_score(float(score_sampler()), now=w * self._dt)
@@ -361,7 +361,7 @@ class TimeToDetectEvaluator:
         def gen():
             return float(np.clip(rng.normal(genuine_mean, genuine_sd), 0.0, 1.0))
 
-        locked_windows: List[int] = []
+        locked_windows: list[int] = []
         detected = 0
         for _ in range(n_trials):
             w = self._windows_to_lock(imp)
@@ -399,25 +399,25 @@ class AblationStudy:
         self._eval = BiometricEvaluator(logger)
         self._log = logger or get_logger()
 
-    def from_scores(self, conditions: Dict[str, Tuple[Sequence[float], Sequence[float]]],
-                    notes: Optional[Dict[str, str]] = None) -> List[AblationRow]:
+    def from_scores(self, conditions: dict[str, tuple[Sequence[float], Sequence[float]]],
+                    notes: dict[str, str] | None = None) -> list[AblationRow]:
         notes = notes or {}
-        rows: List[AblationRow] = []
+        rows: list[AblationRow] = []
         for name, (g, i) in conditions.items():
             m, _ = self._eval.evaluate(g, i)
             rows.append(AblationRow(condition=name, metrics=m, note=notes.get(name, "")))
         return rows
 
     def from_scorers(self,
-                     scorers: Dict[str, Callable[[np.ndarray], float]],
+                     scorers: dict[str, Callable[[np.ndarray], float]],
                      genuine_windows: np.ndarray,
                      impostor_windows: np.ndarray,
-                     notes: Optional[Dict[str, str]] = None) -> List[AblationRow]:
+                     notes: dict[str, str] | None = None) -> list[AblationRow]:
         """Run real scorer callables over real window arrays. Each scorer maps a
         single window (np.ndarray) -> normality in [0,1]. This is the entry point
         for genuine end-to-end numbers once trained models + data are available."""
         notes = notes or {}
-        rows: List[AblationRow] = []
+        rows: list[AblationRow] = []
         for name, fn in scorers.items():
             g = np.array([fn(w) for w in genuine_windows], dtype=float)
             i = np.array([fn(w) for w in impostor_windows], dtype=float)
@@ -441,11 +441,11 @@ class ReportWriter:
 
     # -- figures -------------------------------------------------------------
     def figures(self, genuine: Sequence[float], impostor: Sequence[float],
-                curves: Curves, prefix: str = "stdat") -> List[str]:
+                curves: Curves, prefix: str = "stdat") -> list[str]:
         if not _HAS_MPL:
             self._log.warning("matplotlib unavailable; skipping figures")
             return []
-        paths: List[str] = []
+        paths: list[str] = []
         g = np.asarray(genuine, float); i = np.asarray(impostor, float)
         stamp = _SYNTH_STAMP if self._synthetic else ""
 
@@ -495,7 +495,7 @@ class ReportWriter:
         return paths
 
     # -- LaTeX tables --------------------------------------------------------
-    def latex_ablation(self, rows: List[AblationRow]) -> str:
+    def latex_ablation(self, rows: list[AblationRow]) -> str:
         lines = [
             "% " + (_SYNTH_STAMP if self._synthetic else "empirical results"),
             r"\begin{table}[t]", r"\centering",
@@ -513,7 +513,7 @@ class ReportWriter:
             fh.write(text)
         return path
 
-    def latex_comparison(self, rows: List[ComparisonRow]) -> str:
+    def latex_comparison(self, rows: list[ComparisonRow]) -> str:
         lines = [
             "% " + (_SYNTH_STAMP if self._synthetic else "empirical results"),
             r"\begin{table}[t]", r"\centering",
@@ -534,7 +534,7 @@ class ReportWriter:
         return path
 
     # -- machine-readable + human-readable -----------------------------------
-    def json_results(self, payload: Dict) -> str:
+    def json_results(self, payload: dict) -> str:
         payload = dict(payload)
         payload["_disclaimer"] = _SYNTH_STAMP if self._synthetic else "empirical"
         path = os.path.join(self._dir, "results.json")
@@ -542,7 +542,7 @@ class ReportWriter:
             json.dump(payload, fh, indent=2, default=str)
         return path
 
-    def markdown_report(self, title: str, sections: Dict[str, str]) -> str:
+    def markdown_report(self, title: str, sections: dict[str, str]) -> str:
         lines = [f"# {title}", ""]
         if self._synthetic:
             lines += [f"> **{_SYNTH_STAMP}**", ""]
@@ -557,7 +557,7 @@ class ReportWriter:
 # --------------------------------------------------------------------------- #
 # Published baselines (reference rows for the comparison table)                #
 # --------------------------------------------------------------------------- #
-def published_baselines() -> List[ComparisonRow]:
+def published_baselines() -> list[ComparisonRow]:
     """Reference figures from the literature reviewed for the paper. Verify each
     citation against the source before submission."""
     return [
@@ -572,7 +572,7 @@ def published_baselines() -> List[ComparisonRow]:
 # Synthetic score generators (CLEARLY LABELLED — for harness validation)       #
 # --------------------------------------------------------------------------- #
 def synth_scores(genuine_mean: float, impostor_mean: float, sd: float,
-                 n: int = 4000, seed: int = 0) -> Tuple[np.ndarray, np.ndarray]:
+                 n: int = 4000, seed: int = 0) -> tuple[np.ndarray, np.ndarray]:
     """Synthetic genuine/impostor scores in [0,1]. Illustrative only."""
     rng = np.random.default_rng(seed)
     g = np.clip(rng.normal(genuine_mean, sd, n), 0.0, 1.0)

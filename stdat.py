@@ -53,11 +53,12 @@ Author: NeuroLock project  |  License: project-internal
 from __future__ import annotations
 
 import io
+import logging
 import math
 import time
-import logging
+from collections.abc import Sequence
 from dataclasses import dataclass, field
-from typing import Optional, List, Dict, Any, Sequence, Tuple
+from typing import Any
 
 # --------------------------------------------------------------------------- #
 # Dependencies                                                                #
@@ -123,14 +124,14 @@ class STDATScore:
     distance: float
     ts: float = field(default_factory=time.time)
 
-    def as_dict(self) -> Dict[str, Any]:
+    def as_dict(self) -> dict[str, Any]:
         return {"normality": self.normality, "anomaly": self.anomaly,
                 "is_anomaly": self.is_anomaly, "distance": self.distance, "ts": self.ts}
 
 
 @dataclass
 class EnrollmentTemplate:
-    centroid: List[float]
+    centroid: list[float]
     threshold: float
     scale: float
     n_enroll: int
@@ -141,7 +142,7 @@ class EnrollmentTemplate:
 # --------------------------------------------------------------------------- #
 if _HAS_TORCH:
 
-    def _sinusoidal_pe(max_len: int, d_model: int) -> "torch.Tensor":
+    def _sinusoidal_pe(max_len: int, d_model: int) -> torch.Tensor:
         pe = torch.zeros(max_len, d_model)
         pos = torch.arange(max_len, dtype=torch.float32).unsqueeze(1)
         div = torch.exp(torch.arange(0, d_model, 2, dtype=torch.float32)
@@ -153,12 +154,12 @@ if _HAS_TORCH:
     class _ModalityEmbedding(nn.Module):
         """Project each sensor-modality group to a common dimension -> tokens."""
 
-        def __init__(self, groups: List[Tuple[str, Tuple[int, int]]], d_model: int) -> None:
+        def __init__(self, groups: list[tuple[str, tuple[int, int]]], d_model: int) -> None:
             super().__init__()
             self.groups = groups
             self.projs = nn.ModuleList([nn.Linear(e - s, d_model) for _, (s, e) in groups])
 
-        def forward(self, x: "torch.Tensor") -> "torch.Tensor":  # (B,T,F)->(B,T,M,D)
+        def forward(self, x: torch.Tensor) -> torch.Tensor:  # (B,T,F)->(B,T,M,D)
             toks = []
             for proj, (_, (s, e)) in zip(self.projs, self.groups):
                 toks.append(proj(x[..., s:e]))
@@ -180,7 +181,7 @@ if _HAS_TORCH:
             )
             self.norm_f = nn.LayerNorm(d_model)
 
-        def forward(self, x: "torch.Tensor", pe: "torch.Tensor") -> "torch.Tensor":
+        def forward(self, x: torch.Tensor, pe: torch.Tensor) -> torch.Tensor:
             b, t, m, d = x.shape
             # spatial: attend across the M modality tokens, per (b,t)
             hs = x.reshape(b * t, m, d)
@@ -196,7 +197,7 @@ if _HAS_TORCH:
     class STDAT(nn.Module):
         """Spatio-Temporal Dual Attention Transformer -> L2-normalised embedding."""
 
-        def __init__(self, groups: List[Tuple[str, Tuple[int, int]]],
+        def __init__(self, groups: list[tuple[str, tuple[int, int]]],
                      d_model: int = 64, n_heads: int = 4, n_layers: int = 2,
                      embed_dim: int = 64, dropout: float = 0.1, max_seq: int = 64) -> None:
             super().__init__()
@@ -209,7 +210,7 @@ if _HAS_TORCH:
             )
             self.head = nn.Sequential(nn.LayerNorm(d_model), nn.Linear(d_model, embed_dim))
 
-        def forward(self, x: "torch.Tensor") -> "torch.Tensor":  # (B,T,F)->(B,E)
+        def forward(self, x: torch.Tensor) -> torch.Tensor:  # (B,T,F)->(B,E)
             h = self.embed(x)
             for layer in self.layers:
                 h = layer(h, self.pe)
@@ -218,14 +219,14 @@ if _HAS_TORCH:
             return F.normalize(emb, p=2, dim=-1)
 
     # -- triplet loss (batch-hard) -------------------------------------------
-    def _pairwise_dist(emb: "torch.Tensor") -> "torch.Tensor":
+    def _pairwise_dist(emb: torch.Tensor) -> torch.Tensor:
         prod = emb @ emb.t()
         sq = (emb * emb).sum(1)
         d2 = (sq.unsqueeze(1) + sq.unsqueeze(0) - 2 * prod).clamp(min=0.0)
         return torch.sqrt(d2 + 1e-12)
 
-    def batch_hard_triplet_loss(emb: "torch.Tensor", labels: "torch.Tensor",
-                                margin: float) -> "torch.Tensor":
+    def batch_hard_triplet_loss(emb: torch.Tensor, labels: torch.Tensor,
+                                margin: float) -> torch.Tensor:
         d = _pairwise_dist(emb)
         same = labels.unsqueeze(1) == labels.unsqueeze(0)
         eye = torch.eye(labels.size(0), dtype=torch.bool, device=labels.device)
@@ -246,7 +247,7 @@ if _HAS_TORCH:
 # Sequence helpers                                                            #
 # --------------------------------------------------------------------------- #
 def windows_to_sequences(window_vectors: Sequence[Any], seq_len: int,
-                         stride: int = 1) -> "np.ndarray":
+                         stride: int = 1) -> np.ndarray:
     """Slide a length-`seq_len` window over a stream of M02 feature vectors."""
     vecs = np.asarray([v.vector if hasattr(v, "vector") else v for v in window_vectors],
                       dtype=np.float32)
@@ -262,9 +263,9 @@ class SequenceBuffer:
 
     def __init__(self, seq_len: int) -> None:
         self.seq_len = seq_len
-        self._buf: List["np.ndarray"] = []
+        self._buf: list[np.ndarray] = []
 
-    def push(self, window_vector: Any) -> Optional["np.ndarray"]:
+    def push(self, window_vector: Any) -> np.ndarray | None:
         v = window_vector.vector if hasattr(window_vector, "vector") else window_vector
         self._buf.append(np.asarray(v, dtype=np.float32))
         if len(self._buf) > self.seq_len:
@@ -284,14 +285,14 @@ class SequenceBuffer:
 class STDATEngine:
     """Owns the STDAT model, the enrolled template, calibration, and scoring."""
 
-    def __init__(self, feature_groups: Optional[Dict[str, Tuple[int, int]]] = None,
-                 feature_dim: Optional[int] = None,
-                 d_model: Optional[int] = None, n_heads: Optional[int] = None,
-                 n_layers: Optional[int] = None, embed_dim: Optional[int] = None,
-                 dropout: Optional[float] = None, seq_len: Optional[int] = None,
-                 margin: Optional[float] = None, lr: Optional[float] = None,
-                 device: Optional[str] = None, threshold_k: float = 2.0,
-                 logger: Optional[logging.Logger] = None) -> None:
+    def __init__(self, feature_groups: dict[str, tuple[int, int]] | None = None,
+                 feature_dim: int | None = None,
+                 d_model: int | None = None, n_heads: int | None = None,
+                 n_layers: int | None = None, embed_dim: int | None = None,
+                 dropout: float | None = None, seq_len: int | None = None,
+                 margin: float | None = None, lr: float | None = None,
+                 device: str | None = None, threshold_k: float = 2.0,
+                 logger: logging.Logger | None = None) -> None:
         if not (_HAS_TORCH and _HAS_NUMPY):
             raise RuntimeError("STDATEngine requires torch and numpy (pip install torch numpy)")
         self._log = logger or get_logger("neurolock.stdat")
@@ -306,7 +307,7 @@ class STDATEngine:
         groups_src = feature_groups or FEATURE_GROUPS
         if groups_src is None:
             raise ValueError("feature_groups required (import FEATURE_GROUPS from M02 or pass it)")
-        self._groups: List[Tuple[str, Tuple[int, int]]] = [
+        self._groups: list[tuple[str, tuple[int, int]]] = [
             (name, (int(s), int(e))) for name, (s, e) in groups_src.items()
         ]
         self._feature_dim = int(feature_dim or FEATURE_DIM or max(e for _, (_, e) in self._groups))
@@ -331,7 +332,7 @@ class STDATEngine:
             max_seq=max(64, self._seq_len),
         ).to(self._device)
 
-        self._centroid: Optional["torch.Tensor"] = None
+        self._centroid: torch.Tensor | None = None
         self._threshold = 1.0
         self._scale = 1.0
         self._n_enroll = 0
@@ -347,7 +348,7 @@ class STDATEngine:
         return self._seq_len
 
     @property
-    def metadata(self) -> Dict[str, Any]:
+    def metadata(self) -> dict[str, Any]:
         return {
             "version": _ARTIFACT_VERSION, "trained": self._trained,
             "enrolled": self.is_enrolled, "feature_dim": self._feature_dim,
@@ -358,21 +359,21 @@ class STDATEngine:
         }
 
     # -- tensors --------------------------------------------------------------
-    def _to_tensor(self, seq: Any) -> "torch.Tensor":
+    def _to_tensor(self, seq: Any) -> torch.Tensor:
         arr = np.asarray(seq, dtype=np.float32)
         if arr.ndim == 2:
             arr = arr[None, ...]
         return torch.from_numpy(arr).to(self._device)
 
     # -- training (population) ------------------------------------------------
-    def train_population(self, sequences: "np.ndarray", labels: Sequence[int],
+    def train_population(self, sequences: np.ndarray, labels: Sequence[int],
                          epochs: int = 30, batch_p: int = 8, batch_k: int = 4,
-                         verbose: bool = True) -> List[float]:
+                         verbose: bool = True) -> list[float]:
         """Train the embedding with batch-hard triplet loss + PK sampling.
         `sequences`: (N, T, F); `labels`: (N,) user ids."""
         X = torch.from_numpy(np.asarray(sequences, dtype=np.float32)).to(self._device)
         y = np.asarray(labels)
-        by_label: Dict[int, List[int]] = {}
+        by_label: dict[int, list[int]] = {}
         for i, lab in enumerate(y):
             by_label.setdefault(int(lab), []).append(i)
         users = [u for u, idx in by_label.items() if len(idx) >= 1]
@@ -382,14 +383,14 @@ class STDATEngine:
         opt = torch.optim.Adam(self.model.parameters(), lr=self._lr)
         rng = np.random.default_rng(0)
         steps = max(1, len(y) // (batch_p * batch_k))
-        history: List[float] = []
+        history: list[float] = []
 
         self.model.train()
         for epoch in range(epochs):
             epoch_loss = 0.0
             for _ in range(steps):
                 chosen = rng.choice(users, size=min(batch_p, len(users)), replace=False)
-                idxs: List[int] = []
+                idxs: list[int] = []
                 for u in chosen:
                     pool = by_label[int(u)]
                     k = min(batch_k, len(pool))
@@ -410,7 +411,7 @@ class STDATEngine:
         return history
 
     # -- enrollment -----------------------------------------------------------
-    def enroll(self, user_sequences: "np.ndarray") -> EnrollmentTemplate:
+    def enroll(self, user_sequences: np.ndarray) -> EnrollmentTemplate:
         """Compute the user's embedding centroid and calibrate the distance band."""
         X = self._to_tensor(user_sequences)
         if X.shape[0] == 0:
@@ -446,7 +447,7 @@ class STDATEngine:
         norm = self._normality_from_distance(d)
         return STDATScore(norm, 1.0 - norm, norm < 0.5, d)
 
-    def score_batch(self, sequences: Sequence[Any]) -> List[STDATScore]:
+    def score_batch(self, sequences: Sequence[Any]) -> list[STDATScore]:
         if self._centroid is None:
             raise RuntimeError("STDATEngine is not enrolled - call enroll() first")
         X = self._to_tensor(np.asarray(sequences, dtype=np.float32))
@@ -460,11 +461,11 @@ class STDATEngine:
             out.append(STDATScore(norm, 1.0 - norm, norm < 0.5, float(d)))
         return out
 
-    def score_values(self, sequences: Sequence[Any]) -> "np.ndarray":
+    def score_values(self, sequences: Sequence[Any]) -> np.ndarray:
         return np.asarray([s.normality for s in self.score_batch(sequences)], dtype=float)
 
     # -- ONNX -----------------------------------------------------------------
-    def export_onnx(self, path: str, seq_len: Optional[int] = None, opset: int = 17) -> str:
+    def export_onnx(self, path: str, seq_len: int | None = None, opset: int = 17) -> str:
         t = int(seq_len or self._seq_len)
         self.model.eval()
         dummy = torch.randn(1, t, self._feature_dim, device=self._device)
@@ -477,14 +478,14 @@ class STDATEngine:
         self._log.info("exported ONNX graph to %s (seq_len=%d)", path, t)
         return path
 
-    def onnx_scorer(self, onnx_path: str) -> "OnnxScorer":
+    def onnx_scorer(self, onnx_path: str) -> OnnxScorer:
         if self._centroid is None:
             raise RuntimeError("enroll before building an ONNX scorer")
         return OnnxScorer(onnx_path, np.asarray(self._centroid.cpu().tolist(), dtype=np.float32),
                           self._threshold, self._scale)
 
     # -- persistence ----------------------------------------------------------
-    def _bundle(self) -> Dict[str, Any]:
+    def _bundle(self) -> dict[str, Any]:
         return {
             "version": _ARTIFACT_VERSION,
             "state_dict": self.model.state_dict(),
@@ -509,8 +510,8 @@ class STDATEngine:
         return buf.getvalue()
 
     @classmethod
-    def from_bytes(cls, data: bytes, device: Optional[str] = None,
-                   logger: Optional[logging.Logger] = None) -> "STDATEngine":
+    def from_bytes(cls, data: bytes, device: str | None = None,
+                   logger: logging.Logger | None = None) -> STDATEngine:
         # weights_only=True blocks arbitrary-code execution during unpickling.
         # The bundle is only tensors + standard containers/primitives, all of
         # which torch's safe unpickler allows; anything else is a tampered blob.
@@ -539,8 +540,8 @@ class STDATEngine:
             fh.write(self.to_bytes())
 
     @classmethod
-    def load(cls, path: str, device: Optional[str] = None,
-             logger: Optional[logging.Logger] = None) -> "STDATEngine":
+    def load(cls, path: str, device: str | None = None,
+             logger: logging.Logger | None = None) -> STDATEngine:
         with open(path, "rb") as fh:
             return cls.from_bytes(fh.read(), device=device, logger=logger)
 
@@ -549,8 +550,8 @@ class STDATEngine:
 
     @classmethod
     def load_from_vault(cls, vault: Any, name: str = "stdat_model",
-                        device: Optional[str] = None,
-                        logger: Optional[logging.Logger] = None) -> "STDATEngine":
+                        device: str | None = None,
+                        logger: logging.Logger | None = None) -> STDATEngine:
         return cls.from_bytes(vault.get_bytes(name), device=device, logger=logger)
 
 
@@ -561,7 +562,7 @@ class OnnxScorer:
     """Runs the exported STDAT graph via onnxruntime and applies the enrolled
     template + calibration in numpy. For the <50ms edge-inference claim (M18)."""
 
-    def __init__(self, onnx_path: str, centroid: "np.ndarray",
+    def __init__(self, onnx_path: str, centroid: np.ndarray,
                  threshold: float, scale: float) -> None:
         if not _HAS_ORT:
             raise RuntimeError("onnxruntime not installed (pip install onnxruntime)")
@@ -571,7 +572,7 @@ class OnnxScorer:
         self._threshold = float(threshold)
         self._scale = float(scale)
 
-    def score(self, sequence: "np.ndarray") -> STDATScore:
+    def score(self, sequence: np.ndarray) -> STDATScore:
         arr = np.asarray(sequence, dtype=np.float32)
         if arr.ndim == 2:
             arr = arr[None, ...]
@@ -585,12 +586,12 @@ class OnnxScorer:
 # --------------------------------------------------------------------------- #
 # Self-test                                                                   #
 # --------------------------------------------------------------------------- #
-def _make_users(n_users: int, dim: int, seed: int = 0) -> "np.ndarray":
+def _make_users(n_users: int, dim: int, seed: int = 0) -> np.ndarray:
     rng = np.random.default_rng(seed)
     return (rng.standard_normal((n_users, dim)) * 0.6).astype(np.float32)
 
 
-def _sample(user_means: "np.ndarray", seqs_per_user: int, seq_len: int, seed: int):
+def _sample(user_means: np.ndarray, seqs_per_user: int, seq_len: int, seed: int):
     rng = np.random.default_rng(seed)
     dim = user_means.shape[1]
     X, y = [], []
@@ -604,8 +605,8 @@ def _sample(user_means: "np.ndarray", seqs_per_user: int, seq_len: int, seed: in
 
 
 def _selftest() -> None:
-    import tempfile
     import os
+    import tempfile
 
     passed = failed = 0
 
@@ -671,7 +672,7 @@ def _selftest() -> None:
 
         # vault round-trip (optional)
         try:
-            from vault import SecureVault, VaultConfig, DeviceKeyProvider
+            from vault import DeviceKeyProvider, SecureVault, VaultConfig
             vcfg = VaultConfig(vault_dir=os.path.join(tmp, "vault"), iterations=50_000)
             with SecureVault(vcfg, DeviceKeyProvider()) as v:
                 eng.save_to_vault(v, "stdat_model")

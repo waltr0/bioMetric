@@ -59,26 +59,28 @@ Author: NeuroLock project  |  License: project-internal
 
 from __future__ import annotations
 
-import os
-import math
-import time
-import string
-import secrets
 import hashlib
 import logging
+import math
+import os
 import platform
-import threading
+import secrets
+import string
 import subprocess
-from enum import Enum
+import threading
+import time
 from collections import deque
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Optional, Callable, Any, List, Dict, Tuple
+from enum import Enum
+from typing import Any
 
 # --------------------------------------------------------------------------- #
 # Optional dependency probing                                                 #
 # --------------------------------------------------------------------------- #
 try:
-    from pynput import keyboard as _pk, mouse as _pm
+    from pynput import keyboard as _pk
+    from pynput import mouse as _pm
     _HAS_PYNPUT = True
 except Exception:  # pragma: no cover
     _HAS_PYNPUT = False
@@ -122,9 +124,9 @@ except Exception:  # pragma: no cover
 _IS_WINDOWS = platform.system() == "Windows"
 if _IS_WINDOWS:
     try:
+        import win32clipboard as _win32clipboard
         import win32gui as _win32gui
         import win32process as _win32process
-        import win32clipboard as _win32clipboard
         _HAS_PYWIN32 = True
     except Exception:  # pragma: no cover
         _HAS_PYWIN32 = False
@@ -133,12 +135,12 @@ else:
 
 
 __all__ = [
-    "SensorLayer",
-    "KeyPrivacyMode",
-    "SensorEvent",
     "CollectorConfig",
     "EventBuffer",
+    "KeyPrivacyMode",
     "SensorCollector",
+    "SensorEvent",
+    "SensorLayer",
 ]
 
 # --------------------------------------------------------------------------- #
@@ -173,7 +175,7 @@ _LM_RIGHT_MOUTH = 291
 _LM_LEFT_IRIS = 468  # available only with refine_landmarks=True
 
 # Coarse application categories for Layer D (substring match on process name).
-_APP_CATEGORIES: Dict[str, Tuple[str, ...]] = {
+_APP_CATEGORIES: dict[str, tuple[str, ...]] = {
     "browser": ("chrome", "firefox", "msedge", "edge", "opera", "brave", "safari"),
     "editor": ("code", "pycharm", "sublime", "devenv", "idea", "atom", "notepad++"),
     "terminal": ("cmd", "powershell", "windowsterminal", "wt", "bash", "konsole", "iterm"),
@@ -183,7 +185,7 @@ _APP_CATEGORIES: Dict[str, Tuple[str, ...]] = {
 }
 
 
-def _app_category(proc_name: Optional[str]) -> str:
+def _app_category(proc_name: str | None) -> str:
     if not proc_name:
         return "unknown"
     low = proc_name.lower()
@@ -200,7 +202,7 @@ def _default_state_dir() -> str:
     return os.path.join(os.path.expanduser("~"), ".neurolock")
 
 
-def _segment_turn_angle(v1: Tuple[float, float], v2: Tuple[float, float]) -> float:
+def _segment_turn_angle(v1: tuple[float, float], v2: tuple[float, float]) -> float:
     """Signed turning angle (deg) between two motion vectors; a curvature proxy."""
     x1, y1 = v1
     x2, y2 = v2
@@ -209,7 +211,7 @@ def _segment_turn_angle(v1: Tuple[float, float], v2: Tuple[float, float]) -> flo
     return math.degrees(math.atan2(cross, dot))
 
 
-def _get_current_ssid() -> Optional[str]:
+def _get_current_ssid() -> str | None:
     """Best-effort current Wi-Fi SSID across platforms. Returns None if unknown."""
     sysname = platform.system()
     try:
@@ -316,9 +318,9 @@ class SensorEvent:
     ts_wall: float
     layer: str
     type: str
-    data: Dict[str, Any] = field(default_factory=dict)
+    data: dict[str, Any] = field(default_factory=dict)
 
-    def as_dict(self) -> Dict[str, Any]:
+    def as_dict(self) -> dict[str, Any]:
         return {
             "ts_mono": self.ts_mono,
             "ts_wall": self.ts_wall,
@@ -395,14 +397,14 @@ class EventBuffer:
             self._dq.append(event)
             self._total += 1
 
-    def drain(self) -> List[SensorEvent]:
+    def drain(self) -> list[SensorEvent]:
         """Return all buffered events and clear the buffer (consumer pattern)."""
         with self._lock:
             items = list(self._dq)
             self._dq.clear()
             return items
 
-    def snapshot(self) -> List[SensorEvent]:
+    def snapshot(self) -> list[SensorEvent]:
         """Return a copy of buffered events without clearing."""
         with self._lock:
             return list(self._dq)
@@ -499,11 +501,11 @@ class KeystrokeCollector:
         self._hasher = hasher
         self._ctx = input_ctx
         self._log = logger
-        self._listener: Optional[Any] = None
+        self._listener: Any | None = None
 
-        self._pending_press: Dict[Any, float] = {}
-        self._last_release_ts: Optional[float] = None
-        self._last_token: Optional[str] = None
+        self._pending_press: dict[Any, float] = {}
+        self._last_release_ts: float | None = None
+        self._last_token: str | None = None
 
     # -- key handling ---------------------------------------------------------
     @staticmethod
@@ -619,13 +621,13 @@ class MouseCollector:
         self._emit = emit
         self._ctx = input_ctx
         self._log = logger
-        self._listener: Optional[Any] = None
+        self._listener: Any | None = None
 
-        self._last_t: Optional[float] = None
-        self._last_pos: Optional[Tuple[float, float]] = None
-        self._prev_pos: Optional[Tuple[float, float]] = None
-        self._last_vel: Optional[float] = None
-        self._click_press: Dict[str, float] = {}
+        self._last_t: float | None = None
+        self._last_pos: tuple[float, float] | None = None
+        self._prev_pos: tuple[float, float] | None = None
+        self._last_vel: float | None = None
+        self._click_press: dict[str, float] = {}
 
     def _on_move(self, x: int, y: int) -> None:
         now = time.perf_counter()
@@ -732,9 +734,9 @@ class GazeCollector(_ThreadCollector):
         self._cfg = config
         self._cap = None
         self._mesh = None
-        self._last_present: Optional[bool] = None
+        self._last_present: bool | None = None
 
-    def _euler_from_rvec(self, rvec) -> Tuple[float, float, float]:
+    def _euler_from_rvec(self, rvec) -> tuple[float, float, float]:
         rot, _ = _cv2.Rodrigues(rvec)
         sy = math.sqrt(rot[0, 0] ** 2 + rot[1, 0] ** 2)
         if sy >= 1e-6:
@@ -747,7 +749,7 @@ class GazeCollector(_ThreadCollector):
             roll = 0.0
         return pitch, yaw, roll
 
-    def _gaze_x(self, lms, w: int) -> Optional[float]:
+    def _gaze_x(self, lms, w: int) -> float | None:
         # Coarse horizontal iris offset within the left eye, in [-1, 1].
         if len(lms) <= _LM_LEFT_IRIS:
             return None
@@ -885,7 +887,7 @@ class AcousticCollector(_ThreadCollector):
                  logger: logging.Logger) -> None:
         super().__init__("neurolock-acoustic", emit, logger)
         self._cfg = config
-        self._baseline_db: Optional[float] = None
+        self._baseline_db: float | None = None
 
     def run(self) -> None:
         self._log.info("Layer C (acoustic) collector started")
@@ -942,8 +944,8 @@ class CognitiveCollector(_ThreadCollector):
         self._cfg = config
         self._hasher = hasher
         self._ctx = input_ctx
-        self._last_app: Optional[str] = None
-        self._clip_seq: Optional[int] = None
+        self._last_app: str | None = None
+        self._clip_seq: int | None = None
         self._clip_changes = 0
         self._last_ecosystem = 0.0
         self._clipboard_supported = _IS_WINDOWS and _HAS_PYWIN32
@@ -951,7 +953,7 @@ class CognitiveCollector(_ThreadCollector):
         self._warned_clip = False
         self._warned_win = False
 
-    def _foreground_proc(self) -> Optional[str]:
+    def _foreground_proc(self) -> str | None:
         if self._window_supported:
             try:
                 hwnd = _win32gui.GetForegroundWindow()
@@ -970,7 +972,7 @@ class CognitiveCollector(_ThreadCollector):
             self._warned_win = True
         return None
 
-    def _clipboard_seq(self) -> Optional[int]:
+    def _clipboard_seq(self) -> int | None:
         if self._clipboard_supported:
             try:
                 return int(_win32clipboard.GetClipboardSequenceNumber())
@@ -1085,7 +1087,7 @@ class AuraCollector(_ThreadCollector):
         try:
             import asyncio
 
-            async def _scan() -> List[str]:
+            async def _scan() -> list[str]:
                 devices = await _BleakScanner.discover(timeout=self._cfg.aura_bt_scan_timeout_s)
                 return [d.address for d in devices if getattr(d, "address", None)]
 
@@ -1139,18 +1141,18 @@ class SensorCollector:
             time.sleep(60)
     """
 
-    def __init__(self, config: Optional[CollectorConfig] = None,
-                 logger: Optional[logging.Logger] = None) -> None:
+    def __init__(self, config: CollectorConfig | None = None,
+                 logger: logging.Logger | None = None) -> None:
         self._cfg = config or CollectorConfig()
         self._log = logger or get_logger()
         self._hasher = PrivacyHasher(self._cfg.salt_path, self._log)
         self._ctx = _InputContext()
         self.buffer = EventBuffer(self._cfg.buffer_size)
-        self._subscribers: List[Callable[[SensorEvent], None]] = []
+        self._subscribers: list[Callable[[SensorEvent], None]] = []
         self._subs_lock = threading.Lock()
 
-        self._collectors: List[Any] = []   # everything with start()/stop()
-        self._threads: List[_ThreadCollector] = []
+        self._collectors: list[Any] = []   # everything with start()/stop()
+        self._threads: list[_ThreadCollector] = []
         self._running = False
 
     # -- event plumbing -------------------------------------------------------
@@ -1253,13 +1255,13 @@ class SensorCollector:
                        self.buffer.total_seen)
 
     # -- convenience ----------------------------------------------------------
-    def stats(self) -> Dict[str, int]:
-        counts: Dict[str, int] = {}
+    def stats(self) -> dict[str, int]:
+        counts: dict[str, int] = {}
         for ev in self.buffer.snapshot():
             counts[ev.layer] = counts.get(ev.layer, 0) + 1
         return counts
 
-    def __enter__(self) -> "SensorCollector":
+    def __enter__(self) -> SensorCollector:
         self.start()
         return self
 
@@ -1270,7 +1272,7 @@ class SensorCollector:
 # --------------------------------------------------------------------------- #
 # Demo / self-test harness                                                    #
 # --------------------------------------------------------------------------- #
-def _demo(duration_s: Optional[float] = None) -> None:
+def _demo(duration_s: float | None = None) -> None:
     """Run the collector and print privacy-safe event summaries.
 
     In CATEGORY key-privacy mode the printed keystroke tokens (e.g. 'alpha',
@@ -1280,7 +1282,7 @@ def _demo(duration_s: Optional[float] = None) -> None:
     logger.setLevel(logging.INFO)
     collector = SensorCollector(logger=logger)
 
-    counts: Dict[str, int] = {}
+    counts: dict[str, int] = {}
     samples_printed = {"keystroke": 0, "mouse_move": 0, "gaze": 0,
                        "acoustic": 0, "app_switch": 0, "wifi": 0}
 

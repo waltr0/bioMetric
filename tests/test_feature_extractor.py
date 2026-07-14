@@ -5,7 +5,10 @@ from __future__ import annotations
 from collections import Counter
 
 from feature_extractor import (
-    FEATURE_DIM, FEATURE_NAMES, FeatureExtractor, FeatureConfig,
+    FEATURE_DIM,
+    FEATURE_NAMES,
+    FeatureConfig,
+    FeatureExtractor,
     _synthetic_events,
 )
 

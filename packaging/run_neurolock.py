@@ -25,7 +25,7 @@ import signal
 import sys
 import time
 
-from integration import NeuroLockApplication, DeploymentProfile
+from integration import DeploymentProfile, NeuroLockApplication
 
 try:
     from consent import ConsentScope

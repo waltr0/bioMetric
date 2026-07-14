@@ -41,8 +41,9 @@ from __future__ import annotations
 
 import os
 import time
-from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, List, Optional
+from dataclasses import dataclass
+from typing import Any
+
 
 # --- subsystem imports (guarded so the module imports even if one is absent) ---
 def _try(import_fn, label):
@@ -62,7 +63,7 @@ except Exception:  # pragma: no cover
     def get_config(): return None
 
 try:
-    from logger import setup_logging, get_logger, audit, read_audit_log
+    from logger import audit, get_logger, read_audit_log, setup_logging
 except Exception:  # pragma: no cover
     import logging
     def get_logger(name="neurolock.integration"):
@@ -74,12 +75,11 @@ except Exception:  # pragma: no cover
     def audit(*a, **k): pass
     def read_audit_log(*a, **k): return []
 
-from vault import (SecureVault, VaultConfig, DeviceKeyProvider,  # noqa: E402
-                   CompositeKeyProvider)
+from vault import CompositeKeyProvider, DeviceKeyProvider, SecureVault, VaultConfig
 
 # These are the phase 5-6 subsystems; all optional at import time.
 try:
-    from tpm_attestation import make_tpm_backend, TPMKeyProvider, TPMAttestation
+    from tpm_attestation import TPMAttestation, TPMKeyProvider, make_tpm_backend
     _HAS_TPM_MOD = True
 except Exception:  # pragma: no cover
     _HAS_TPM_MOD = False
@@ -91,14 +91,19 @@ except Exception:  # pragma: no cover
     _HAS_CONSENT = False
 
 try:
-    from ghosttrace import GhostTraceAgent, OwnerKeyEncryptor, LocalSpoolUploader
+    from ghosttrace import GhostTraceAgent, LocalSpoolUploader, OwnerKeyEncryptor
     _HAS_GHOST = True
 except Exception:  # pragma: no cover
     _HAS_GHOST = False
 
 try:
-    from firebase_bridge import (FirebaseBridge, InMemoryBackend, FirebaseBackend,
-                                 CommandVerifier, CommandAction)
+    from firebase_bridge import (
+        CommandAction,
+        CommandVerifier,
+        FirebaseBackend,
+        FirebaseBridge,
+        InMemoryBackend,
+    )
     _HAS_FIREBASE = True
 except Exception:  # pragma: no cover
     _HAS_FIREBASE = False
@@ -125,7 +130,7 @@ class DeploymentProfile:
     start_ghosttrace: bool = True        # run the anti-theft agent (DORMANT until stolen)
 
     @staticmethod
-    def headless_test() -> "DeploymentProfile":
+    def headless_test() -> DeploymentProfile:
         """Everything test-safe: no capture, no lock, software TPM, in-memory
         cloud, no background loops (drive sync manually)."""
         return DeploymentProfile(
@@ -142,8 +147,8 @@ class NeuroLockApplication:
 
     def __init__(self, *, config, profile: DeploymentProfile, vault,
                  tpm_backend, attestation, consent, firebase, ghosttrace,
-                 runner, owner_public_key_pem: Optional[bytes],
-                 first_run_private_key: Optional[bytes],
+                 runner, owner_public_key_pem: bytes | None,
+                 first_run_private_key: bytes | None,
                  logger=None) -> None:
         self.config = config
         self.profile = profile
@@ -158,17 +163,17 @@ class NeuroLockApplication:
         # Transient: only set on first-run; handed to the phone (M16), NEVER
         # persisted on the device. Callers must clear it after provisioning.
         self.first_run_private_key = first_run_private_key
-        self.last_wipe_result: Optional[Dict[str, Any]] = None
+        self.last_wipe_result: dict[str, Any] | None = None
         self._log = logger or get_logger("neurolock.integration")
         self._started = False
 
     # ----------------------------------------------------------------- build #
     @classmethod
-    def build(cls, profile: Optional[DeploymentProfile] = None,
-              config: Optional[Any] = None, *,
+    def build(cls, profile: DeploymentProfile | None = None,
+              config: Any | None = None, *,
               first_run: bool = False,
-              grant_consent: Optional[List["ConsentScope"]] = None,
-              device_id: Optional[str] = None) -> "NeuroLockApplication":
+              grant_consent: list[ConsentScope] | None = None,
+              device_id: str | None = None) -> NeuroLockApplication:
         """Construct and wire the whole system. Opens the vault (keeping it
         unlocked for the process lifetime) and returns a ready-to-start app."""
         profile = profile or DeploymentProfile()
@@ -303,19 +308,19 @@ class NeuroLockApplication:
         return app
 
     # ------------------------------------------------------------- handlers #
-    def _on_flag_stolen(self, payload: Dict[str, Any]) -> None:
+    def _on_flag_stolen(self, payload: dict[str, Any]) -> None:
         self._log.warning("cloud command: FLAG STOLEN")
         if self.ghosttrace is not None:
             self.ghosttrace.flag_stolen(reason="owner cloud command")
         audit("cmd_flag_stolen")
 
-    def _on_recover(self, payload: Dict[str, Any]) -> None:
+    def _on_recover(self, payload: dict[str, Any]) -> None:
         self._log.info("cloud command: RECOVER")
         if self.ghosttrace is not None:
             self.ghosttrace.clear_stolen()
         audit("cmd_recover")
 
-    def _on_wipe(self, payload: Dict[str, Any]) -> None:
+    def _on_wipe(self, payload: dict[str, Any]) -> None:
         self._log.warning("cloud command: REMOTE WIPE (irreversible)")
         if self.ghosttrace is not None:
             try:
@@ -327,7 +332,7 @@ class NeuroLockApplication:
                 full_wipe=True, delete_audit=True)
         audit("cmd_wipe")
 
-    def _on_ping(self, payload: Dict[str, Any]) -> None:
+    def _on_ping(self, payload: dict[str, Any]) -> None:
         if self.firebase is not None:
             self.firebase.push_alert("pong", {"ts": time.time()})
 
@@ -370,8 +375,8 @@ class NeuroLockApplication:
         audit("application_stopped")
 
     # --------------------------------------------------------------- status #
-    def status(self) -> Dict[str, Any]:
-        st: Dict[str, Any] = {
+    def status(self) -> dict[str, Any]:
+        st: dict[str, Any] = {
             "profile": self.profile.name,
             "started": self._started,
             "vault_unlocked": self.vault is not None,
@@ -391,7 +396,7 @@ class NeuroLockApplication:
         return st
 
     # ----------------------------------------------------- attestation pass #
-    def attest(self, nonce: Optional[bytes] = None):
+    def attest(self, nonce: bytes | None = None):
         """Produce a platform-state quote (M17) for remote verification."""
         if self.attestation is None:
             raise RuntimeError("attestation unavailable (TPM module missing)")

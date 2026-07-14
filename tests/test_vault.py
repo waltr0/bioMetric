@@ -7,8 +7,12 @@ import numpy as np
 import pytest
 
 from vault import (
-    SecureVault, VaultConfig, DeviceKeyProvider, PassphraseKeyProvider,
-    VaultIntegrityError, VaultLockedError,
+    DeviceKeyProvider,
+    PassphraseKeyProvider,
+    SecureVault,
+    VaultConfig,
+    VaultIntegrityError,
+    VaultLockedError,
 )
 
 

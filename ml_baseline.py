@@ -49,10 +49,11 @@ Author: NeuroLock project  |  License: project-internal
 from __future__ import annotations
 
 import io
-import time
 import logging
+import time
+from collections.abc import Sequence
 from dataclasses import dataclass, field
-from typing import Optional, List, Any, Dict, Sequence
+from typing import Any
 
 # --------------------------------------------------------------------------- #
 # Dependencies                                                                #
@@ -65,11 +66,11 @@ except Exception:  # pragma: no cover
 
 try:
     import joblib
-    from sklearn.ensemble import IsolationForest
-    from sklearn.svm import OneClassSVM
-    from sklearn.preprocessing import StandardScaler
-    from sklearn.pipeline import Pipeline
     import sklearn as _sklearn
+    from sklearn.ensemble import IsolationForest
+    from sklearn.pipeline import Pipeline
+    from sklearn.preprocessing import StandardScaler
+    from sklearn.svm import OneClassSVM
     _HAS_SKLEARN = True
 except Exception:  # pragma: no cover
     _HAS_SKLEARN = False
@@ -105,14 +106,14 @@ _ARTIFACT_VERSION = 1
 # --------------------------------------------------------------------------- #
 # Helpers                                                                     #
 # --------------------------------------------------------------------------- #
-def _as_vector(x: Any) -> "np.ndarray":
+def _as_vector(x: Any) -> np.ndarray:
     """Accept either a raw vector or an M02 FeatureWindow (duck-typed .vector)."""
     if hasattr(x, "vector"):
         return np.asarray(x.vector, dtype=float)
     return np.asarray(x, dtype=float)
 
 
-def _sigmoid(x: "np.ndarray") -> "np.ndarray":
+def _sigmoid(x: np.ndarray) -> np.ndarray:
     return 1.0 / (1.0 + np.exp(-np.clip(x, -60.0, 60.0)))
 
 
@@ -132,7 +133,7 @@ class BaselineScore:
     oc_decision: float               # raw OC-SVM decision_function
     ts: float = field(default_factory=time.time)
 
-    def as_dict(self) -> Dict[str, Any]:
+    def as_dict(self) -> dict[str, Any]:
         return {
             "normality": self.normality, "anomaly": self.anomaly,
             "is_anomaly": self.is_anomaly,
@@ -148,13 +149,13 @@ class BaselineScore:
 class BaselineEngine:
     """Isolation Forest + One-Class SVM ensemble with calibrated [0,1] scoring."""
 
-    def __init__(self, contamination: Optional[float] = None,
-                 nu: Optional[float] = None,
+    def __init__(self, contamination: float | None = None,
+                 nu: float | None = None,
                  n_estimators: int = 200,
                  random_state: int = 42,
                  fusion: str = "mean",                # "mean" | "min"
                  decision_normality: float = 0.5,
-                 logger: Optional[logging.Logger] = None) -> None:
+                 logger: logging.Logger | None = None) -> None:
         if not (_HAS_SKLEARN and _HAS_NUMPY):
             raise RuntimeError("BaselineEngine requires scikit-learn, joblib and numpy "
                                "(pip install scikit-learn joblib numpy)")
@@ -174,13 +175,13 @@ class BaselineEngine:
         self._decision_normality = decision_normality
         self._log = logger or get_logger("neurolock.ml_baseline")
 
-        self._if_pipe: Optional[Pipeline] = None
-        self._oc_pipe: Optional[Pipeline] = None
+        self._if_pipe: Pipeline | None = None
+        self._oc_pipe: Pipeline | None = None
         self._if_scale = 1.0
         self._oc_scale = 1.0
-        self._feature_dim: Optional[int] = None
+        self._feature_dim: int | None = None
         self._n_train = 0
-        self._trained_at: Optional[float] = None
+        self._trained_at: float | None = None
         self._fitted = False
 
     # -- properties -----------------------------------------------------------
@@ -189,7 +190,7 @@ class BaselineEngine:
         return self._fitted
 
     @property
-    def metadata(self) -> Dict[str, Any]:
+    def metadata(self) -> dict[str, Any]:
         return {
             "version": _ARTIFACT_VERSION,
             "fitted": self._fitted,
@@ -203,7 +204,7 @@ class BaselineEngine:
         }
 
     # -- training -------------------------------------------------------------
-    def fit(self, windows: Sequence[Any]) -> "BaselineEngine":
+    def fit(self, windows: Sequence[Any]) -> BaselineEngine:
         """Fit both detectors on the legitimate user's feature windows."""
         if len(windows) == 0:
             raise ValueError("cannot fit on an empty window set")
@@ -271,7 +272,7 @@ class BaselineEngine:
         return self._make_score(float(self._if_pipe.decision_function(v)[0]),
                                 float(self._oc_pipe.decision_function(v)[0]))
 
-    def score_batch(self, items: Sequence[Any]) -> List[BaselineScore]:
+    def score_batch(self, items: Sequence[Any]) -> list[BaselineScore]:
         """Score many windows with two vectorised ``decision_function`` calls
         instead of two per item (2N sklearn round-trips -> 2)."""
         if not self._fitted:
@@ -284,12 +285,12 @@ class BaselineEngine:
         return [self._make_score(float(if_df[k]), float(oc_df[k]))
                 for k in range(len(items))]
 
-    def score_values(self, items: Sequence[Any]) -> "np.ndarray":
+    def score_values(self, items: Sequence[Any]) -> np.ndarray:
         """Return just the fused normality values as an array (handy for M18)."""
         return np.asarray([s.normality for s in self.score_batch(items)], dtype=float)
 
     # -- persistence ----------------------------------------------------------
-    def _bundle(self) -> Dict[str, Any]:
+    def _bundle(self) -> dict[str, Any]:
         return {
             "version": _ARTIFACT_VERSION,
             "if_pipe": self._if_pipe,
@@ -305,7 +306,7 @@ class BaselineEngine:
             "decision_normality": self._decision_normality,
         }
 
-    def _restore(self, bundle: Dict[str, Any]) -> None:
+    def _restore(self, bundle: dict[str, Any]) -> None:
         self._if_pipe = bundle["if_pipe"]
         self._oc_pipe = bundle["oc_pipe"]
         self._if_scale = bundle["if_scale"]
@@ -327,7 +328,7 @@ class BaselineEngine:
         return buf.getvalue()
 
     @classmethod
-    def from_bytes(cls, data: bytes, logger: Optional[logging.Logger] = None) -> "BaselineEngine":
+    def from_bytes(cls, data: bytes, logger: logging.Logger | None = None) -> BaselineEngine:
         obj = cls(logger=logger)
         obj._restore(joblib.load(io.BytesIO(data)))
         return obj
@@ -337,7 +338,7 @@ class BaselineEngine:
             fh.write(self.to_bytes())
 
     @classmethod
-    def load(cls, path: str, logger: Optional[logging.Logger] = None) -> "BaselineEngine":
+    def load(cls, path: str, logger: logging.Logger | None = None) -> BaselineEngine:
         with open(path, "rb") as fh:
             return cls.from_bytes(fh.read(), logger=logger)
 
@@ -347,14 +348,14 @@ class BaselineEngine:
 
     @classmethod
     def load_from_vault(cls, vault: Any, name: str = "baseline_model",
-                        logger: Optional[logging.Logger] = None) -> "BaselineEngine":
+                        logger: logging.Logger | None = None) -> BaselineEngine:
         return cls.from_bytes(vault.get_bytes(name), logger=logger)
 
     # -- evaluation utility (M18 owns the full harness; this is the quick check) #
     @staticmethod
     def compute_eer(genuine_normality: Sequence[float],
                     impostor_normality: Sequence[float],
-                    steps: int = 1001) -> Dict[str, float]:
+                    steps: int = 1001) -> dict[str, float]:
         """Equal Error Rate from genuine vs impostor normality scores.
 
         A window is *accepted as the user* when normality >= threshold.
@@ -396,8 +397,8 @@ def _synthetic_dataset(dim: int, seed: int = 11):
 # Self-test                                                                   #
 # --------------------------------------------------------------------------- #
 def _selftest() -> None:
-    import tempfile
     import os
+    import tempfile
 
     passed = failed = 0
 
@@ -447,7 +448,7 @@ def _selftest() -> None:
 
         # optional vault round-trip
         try:
-            from vault import SecureVault, VaultConfig, DeviceKeyProvider
+            from vault import DeviceKeyProvider, SecureVault, VaultConfig
             vcfg = VaultConfig(vault_dir=os.path.join(tmp, "vault"), iterations=50_000)
             with SecureVault(vcfg, DeviceKeyProvider()) as v:
                 engine.save_to_vault(v, "baseline_model")

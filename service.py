@@ -42,25 +42,26 @@ Author: NeuroLock project  |  License: project-internal
 
 from __future__ import annotations
 
-import os
-import sys
-import queue
-import platform
-import threading
 import logging
-from typing import Optional, Callable, Dict, Any, List
+import os
+import platform
+import queue
+import sys
+import threading
+from collections.abc import Callable
+from typing import Any
 
 # --------------------------------------------------------------------------- #
 # Sibling modules (all guarded so the runner degrades gracefully)             #
 # --------------------------------------------------------------------------- #
 try:
-    from config import get_config, NeuroLockConfig  # type: ignore
+    from config import NeuroLockConfig, get_config  # type: ignore
 except Exception:  # pragma: no cover
     get_config = None  # type: ignore
     NeuroLockConfig = None  # type: ignore
 
 try:
-    from logger import get_logger, setup_logging, audit  # type: ignore
+    from logger import audit, get_logger, setup_logging  # type: ignore
 except Exception:  # pragma: no cover
     def get_logger(name: str = "neurolock.service") -> logging.Logger:
         lg = logging.getLogger(name)
@@ -79,7 +80,7 @@ except Exception:  # pragma: no cover
 
 # Optional engine imports (the runner uses whatever is available)
 try:
-    from vault import SecureVault, VaultConfig, DeviceKeyProvider  # type: ignore
+    from vault import DeviceKeyProvider, SecureVault  # type: ignore
     _HAS_VAULT = True
 except Exception:  # pragma: no cover
     _HAS_VAULT = False
@@ -109,19 +110,17 @@ except Exception:  # pragma: no cover
     _HAS_LIVENESS = False
 
 try:
-    from stdat import STDATEngine, SequenceBuffer  # type: ignore
+    from stdat import SequenceBuffer  # type: ignore
     _HAS_STDAT = True
 except Exception:  # pragma: no cover
     _HAS_STDAT = False
 
 try:
-    from drift_adapter import DriftAdapter  # type: ignore
     _HAS_DRIFT = True
 except Exception:  # pragma: no cover
     _HAS_DRIFT = False
 
 try:
-    from acoustic_defense import AcousticDefenseEngine  # type: ignore
     _HAS_ACOUSTIC = True
 except Exception:  # pragma: no cover
     _HAS_ACOUSTIC = False
@@ -134,16 +133,16 @@ class NeuroLockRunner:
     """Owns the full pipeline. Build it with no args for production (it constructs
     every module from config) or inject modules for testing."""
 
-    def __init__(self, config: Optional[Any] = None, vault: Optional[Any] = None,
-                 baseline: Optional[Any] = None, stdat: Optional[Any] = None,
-                 trust: Optional[Any] = None, enrollment: Optional[Any] = None,
-                 drift: Optional[Any] = None, acoustic: Optional[Any] = None,
-                 liveness: Optional[Any] = None,
-                 population_replay: Optional[Any] = None,
-                 lock_handler: Optional[Callable[[], None]] = None,
-                 time_fn: Optional[Callable[[], float]] = None,
+    def __init__(self, config: Any | None = None, vault: Any | None = None,
+                 baseline: Any | None = None, stdat: Any | None = None,
+                 trust: Any | None = None, enrollment: Any | None = None,
+                 drift: Any | None = None, acoustic: Any | None = None,
+                 liveness: Any | None = None,
+                 population_replay: Any | None = None,
+                 lock_handler: Callable[[], None] | None = None,
+                 time_fn: Callable[[], float] | None = None,
                  enable_capture: bool = True,
-                 logger: Optional[logging.Logger] = None) -> None:
+                 logger: logging.Logger | None = None) -> None:
         self._log = logger or get_logger("neurolock.service")
         self._config = config
         self.vault = vault
@@ -161,15 +160,15 @@ class NeuroLockRunner:
 
         self.collector = None
         self.extractor = None
-        self._queue: "queue.Queue" = queue.Queue(maxsize=1000)
-        self._worker: Optional[threading.Thread] = None
+        self._queue: queue.Queue = queue.Queue(maxsize=1000)
+        self._worker: threading.Thread | None = None
         self._stop = threading.Event()
         self._paused = False
         self._initialized = False
         self._drift_ready = False
         self._seq_buffer = None
 
-        self.stats: Dict[str, Any] = {
+        self.stats: dict[str, Any] = {
             "windows_processed": 0, "liveness_flags": 0,
             "acoustic_flags": 0, "locks": 0, "profile_saves": 0,
         }
@@ -292,7 +291,7 @@ class NeuroLockRunner:
         self._paused = False
 
     # -- inference path -------------------------------------------------------
-    def submit_window(self, fw: Any, raw: Optional[Dict[str, Any]] = None) -> None:
+    def submit_window(self, fw: Any, raw: dict[str, Any] | None = None) -> None:
         """Entry point for a completed M02 feature window (+ optional raw context).
         Called by the extractor in production, or directly in tests."""
         try:
@@ -313,7 +312,7 @@ class NeuroLockRunner:
             finally:
                 self._queue.task_done()
 
-    def process_window(self, fw: Any, raw: Optional[Dict[str, Any]] = None) -> None:
+    def process_window(self, fw: Any, raw: dict[str, Any] | None = None) -> None:
         if self._paused:
             return
         raw = raw or {}
@@ -444,7 +443,7 @@ class NeuroLockRunner:
         self.stats["locks"] += 1
 
     # -- introspection --------------------------------------------------------
-    def status(self) -> Dict[str, Any]:
+    def status(self) -> dict[str, Any]:
         s = dict(self.stats)
         s["paused"] = self._paused
         if self.enrollment is not None:
@@ -476,10 +475,10 @@ class NeuroLockRunner:
 _HAS_PYWIN32 = False
 if platform.system() == "Windows":
     try:
-        import win32serviceutil
-        import win32service
-        import win32event
         import servicemanager
+        import win32event
+        import win32service
+        import win32serviceutil
         _HAS_PYWIN32 = True
     except Exception:  # pragma: no cover
         _HAS_PYWIN32 = False
@@ -648,11 +647,11 @@ def _selftest() -> None:
     cfg.enrollment.min_windows_for_training = 30
 
     with tempfile.TemporaryDirectory() as tmp:
-        from vault import SecureVault, VaultConfig, DeviceKeyProvider
-        from trust_engine import TrustEngine
-        from ml_baseline import BaselineEngine
         from enrollment import EnrollmentOrchestrator
         from liveness import LivenessDetector
+        from ml_baseline import BaselineEngine
+        from trust_engine import TrustEngine
+        from vault import DeviceKeyProvider, SecureVault, VaultConfig
 
         vault = SecureVault(VaultConfig(vault_dir=os.path.join(tmp, "vault"),
                                         iterations=50_000), DeviceKeyProvider()).unlock()

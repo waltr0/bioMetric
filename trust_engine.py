@@ -48,16 +48,17 @@ Author: NeuroLock project  |  License: project-internal
 
 from __future__ import annotations
 
+import logging
 import math
-import time
 import platform
 import subprocess
 import threading
-import logging
-from enum import Enum
+import time
 from collections import deque
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Optional, Callable, List, Dict, Any, Deque
+from enum import Enum
+from typing import Any
 
 # --------------------------------------------------------------------------- #
 # Sibling modules (graceful standalone fallbacks)                             #
@@ -68,7 +69,7 @@ except Exception:  # pragma: no cover
     get_config = None  # type: ignore
 
 try:
-    from logger import get_logger, audit  # type: ignore
+    from logger import audit, get_logger  # type: ignore
 except Exception:  # pragma: no cover
     def get_logger(name: str = "neurolock.trust") -> logging.Logger:
         lg = logging.getLogger(name)
@@ -117,9 +118,9 @@ class TrustStatus(str, Enum):
 @dataclass
 class TrustContext:
     """Current situational context fed to the engine."""
-    app_category: Optional[str] = None
-    current_ssid_hash: Optional[str] = None
-    current_bt_hashes: List[str] = field(default_factory=list)
+    app_category: str | None = None
+    current_ssid_hash: str | None = None
+    current_bt_hashes: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -139,13 +140,13 @@ class TrustState:
 class TrustEngine:
     """Dynamic Probability Trust Model with a background decay loop."""
 
-    def __init__(self, config: Optional[Any] = None,
-                 lock_handler: Optional[Callable[[], None]] = None,
-                 on_lock: Optional[Callable[[float], None]] = None,
-                 on_warn: Optional[Callable[[float], None]] = None,
-                 on_change: Optional[Callable[[str, str, float], None]] = None,
+    def __init__(self, config: Any | None = None,
+                 lock_handler: Callable[[], None] | None = None,
+                 on_lock: Callable[[float], None] | None = None,
+                 on_warn: Callable[[float], None] | None = None,
+                 on_change: Callable[[str, str, float], None] | None = None,
                  history_size: int = 10000,
-                 logger: Optional[logging.Logger] = None) -> None:
+                 logger: logging.Logger | None = None) -> None:
         self._log = logger or get_logger("neurolock.trust")
         # config: accept a master cfg, a TrustConfig section, or None
         if config is None and get_config is not None:
@@ -175,14 +176,14 @@ class TrustEngine:
         self._known_wifi: set = set()
         self._known_bt: set = set()
 
-        self.history: Deque[Dict[str, Any]] = deque(maxlen=history_size)
+        self.history: deque[dict[str, Any]] = deque(maxlen=history_size)
 
-        self._thread: Optional[threading.Thread] = None
+        self._thread: threading.Thread | None = None
         self._stop = threading.Event()
 
     # -- configuration --------------------------------------------------------
-    def set_known_devices(self, wifi_hashes: Optional[List[str]] = None,
-                          bt_hashes: Optional[List[str]] = None) -> None:
+    def set_known_devices(self, wifi_hashes: list[str] | None = None,
+                          bt_hashes: list[str] | None = None) -> None:
         """Register the user's known Wi-Fi / Bluetooth hashes (from enrollment)."""
         with self._state_lock:
             if wifi_hashes is not None:
@@ -196,9 +197,9 @@ class TrustEngine:
             self._enforcement = bool(enabled)
         self._log.info("trust enforcement %s", "ENABLED" if enabled else "DISABLED")
 
-    def update_context(self, app_category: Optional[str] = None,
-                       current_ssid_hash: Optional[str] = ...,
-                       current_bt_hashes: Optional[List[str]] = None) -> None:
+    def update_context(self, app_category: str | None = None,
+                       current_ssid_hash: str | None = ...,
+                       current_bt_hashes: list[str] | None = None) -> None:
         with self._state_lock:
             if app_category is not None:
                 self._ctx.app_category = app_category
@@ -230,7 +231,7 @@ class TrustEngine:
             return "WARN"
         return "SAFE"
 
-    def _update(self, now: float, score: Optional[float]) -> float:
+    def _update(self, now: float, score: float | None) -> float:
         with self._state_lock:
             dt = max(0.0, now - self._last_update)
             high_risk = self._is_high_risk()
@@ -298,7 +299,7 @@ class TrustEngine:
             except Exception:
                 pass
 
-    def _record(self, now: float, score: Optional[float],
+    def _record(self, now: float, score: float | None,
                 lam: float, high_risk: bool) -> None:
         self.history.append({
             "ts": time.time(), "mono": now, "trust": round(self._trust, 4),
@@ -308,22 +309,22 @@ class TrustEngine:
         })
 
     # -- public inputs --------------------------------------------------------
-    def submit_score(self, score: float, now: Optional[float] = None) -> float:
+    def submit_score(self, score: float, now: float | None = None) -> float:
         """Push a biometric normality reading and re-evaluate trust."""
         return self._update(now if now is not None else time.monotonic(), float(score))
 
-    def submit(self, score_obj: Any, now: Optional[float] = None) -> float:
+    def submit(self, score_obj: Any, now: float | None = None) -> float:
         """Accept a BaselineScore (M05) or STDATScore (M06) via its `.normality`."""
         s = getattr(score_obj, "normality", None)
         if s is None:
             s = float(score_obj)
         return self.submit_score(float(s), now=now)
 
-    def tick(self, now: Optional[float] = None) -> float:
+    def tick(self, now: float | None = None) -> float:
         """Apply decay + re-evaluate with no new biometric reading."""
         return self._update(now if now is not None else time.monotonic(), None)
 
-    def reset(self, now: Optional[float] = None) -> None:
+    def reset(self, now: float | None = None) -> None:
         """Restore full trust after a successful re-authentication / session resume."""
         with self._state_lock:
             self._base = float(self._cfg.initial_trust)
@@ -387,7 +388,7 @@ class TrustEngine:
                 high_risk=self._is_high_risk(), ts=time.time(),
             )
 
-    def __enter__(self) -> "TrustEngine":
+    def __enter__(self) -> TrustEngine:
         self.start()
         return self
 
@@ -412,7 +413,7 @@ class _FallbackTrustConfig:
     alpha_max: float = 0.20
     reinforce_on_match: float = 0.15
     poll_interval_s: float = 1.0
-    high_risk_app_categories: List[str] = field(default_factory=lambda: ["terminal", "office"])
+    high_risk_app_categories: list[str] = field(default_factory=lambda: ["terminal", "office"])
 
 
 # --------------------------------------------------------------------------- #

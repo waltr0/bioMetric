@@ -43,11 +43,11 @@ Author: NeuroLock project  |  License: project-internal
 from __future__ import annotations
 
 import io
-import time
 import logging
+import time
 from collections import deque
-from dataclasses import dataclass, field
-from typing import Optional, Callable, List, Dict, Any, Tuple, Deque
+from collections.abc import Callable
+from typing import Any
 
 try:
     import numpy as np
@@ -70,7 +70,7 @@ except Exception:  # pragma: no cover
     get_config = None  # type: ignore
 
 try:
-    from logger import get_logger, audit  # type: ignore
+    from logger import audit, get_logger  # type: ignore
 except Exception:  # pragma: no cover
     def get_logger(name: str = "neurolock.drift") -> logging.Logger:
         lg = logging.getLogger(name)
@@ -100,16 +100,16 @@ class DriftAdapter:
     """EWC + replay continual learning wrapped around an M06 STDATEngine."""
 
     def __init__(self, stdat_engine: Any,
-                 vault: Optional[Any] = None,
-                 config: Optional[Any] = None,
-                 ewc_lambda: Optional[float] = None,
-                 replay_buffer_size: Optional[int] = None,
-                 fisher_samples: Optional[int] = None,
-                 micro_calibration_interval_hours: Optional[float] = None,
+                 vault: Any | None = None,
+                 config: Any | None = None,
+                 ewc_lambda: float | None = None,
+                 replay_buffer_size: int | None = None,
+                 fisher_samples: int | None = None,
+                 micro_calibration_interval_hours: float | None = None,
                  adaptation_threshold: float = 0.6,
                  min_pending: int = 10,
-                 time_fn: Optional[Callable[[], float]] = None,
-                 logger: Optional[logging.Logger] = None) -> None:
+                 time_fn: Callable[[], float] | None = None,
+                 logger: logging.Logger | None = None) -> None:
         if not (_HAS_TORCH and _HAS_NUMPY and _HAS_STDAT):
             raise RuntimeError("DriftAdapter requires torch, numpy and M06 (stdat)")
         self._log = logger or get_logger("neurolock.drift")
@@ -141,18 +141,18 @@ class DriftAdapter:
         self._device = getattr(self.engine, "_device", "cpu")
 
         self.user_label = 0
-        self._replay: Deque[Tuple["np.ndarray", int]] = deque(maxlen=cap)
-        self._pending: List["np.ndarray"] = []
-        self._star: Dict[str, "torch.Tensor"] = {}
-        self._fisher: Dict[str, "torch.Tensor"] = {}
+        self._replay: deque[tuple[np.ndarray, int]] = deque(maxlen=cap)
+        self._pending: list[np.ndarray] = []
+        self._star: dict[str, torch.Tensor] = {}
+        self._fisher: dict[str, torch.Tensor] = {}
         self._last_calibration = self._now()
         self.n_calibrations = 0
         self._last_task = 0.0
         self._last_ewc = 0.0
 
     # -- setup ----------------------------------------------------------------
-    def initialize(self, user_sequences: "np.ndarray",
-                   population_replay: Optional[Tuple["np.ndarray", "np.ndarray"]] = None
+    def initialize(self, user_sequences: np.ndarray,
+                   population_replay: tuple[np.ndarray, np.ndarray] | None = None
                    ) -> None:
         """Seed the replay buffer (user positives + population negatives) and take
         the first (w*, Fisher) snapshot from the post-enrolment model."""
@@ -169,7 +169,7 @@ class DriftAdapter:
                        len(self._replay), self._ewc_lambda)
 
     # -- streaming input ------------------------------------------------------
-    def observe(self, sequence: "np.ndarray", normality: float,
+    def observe(self, sequence: np.ndarray, normality: float,
                 allow_calibrate: bool = True) -> bool:
         """Offer a window-sequence + its current normality. Returns True if it was
         accepted into the (trust-gated) adaptation pool."""
@@ -188,22 +188,22 @@ class DriftAdapter:
     def _model_params(self):
         return [(n, p) for n, p in self.engine.model.named_parameters() if p.requires_grad]
 
-    def _pk_indices(self, labels: "np.ndarray", P: int, K: int,
-                    rng: "np.random.Generator") -> List[int]:
-        by: Dict[int, List[int]] = {}
+    def _pk_indices(self, labels: np.ndarray, P: int, K: int,
+                    rng: np.random.Generator) -> list[int]:
+        by: dict[int, list[int]] = {}
         for i, l in enumerate(labels):
             by.setdefault(int(l), []).append(i)
         users = list(by)
         chosen = rng.choice(users, size=min(P, len(users)), replace=False)
-        idx: List[int] = []
+        idx: list[int] = []
         for u in chosen:
             pool = by[int(u)]
             k = min(K, len(pool))
             idx.extend(rng.choice(pool, size=k, replace=len(pool) < K).tolist())
         return idx
 
-    def _compute_fisher(self, X: "torch.Tensor", y: "np.ndarray",
-                        n_batches: int = 16) -> Dict[str, "torch.Tensor"]:
+    def _compute_fisher(self, X: torch.Tensor, y: np.ndarray,
+                        n_batches: int = 16) -> dict[str, torch.Tensor]:
         model = self.engine.model
         fisher = {n: torch.zeros_like(p) for n, p in self._model_params()}
         rng = np.random.default_rng(0)
@@ -230,7 +230,7 @@ class DriftAdapter:
         model.zero_grad()
         return fisher
 
-    def _ewc_penalty(self) -> "torch.Tensor":
+    def _ewc_penalty(self) -> torch.Tensor:
         if not self._fisher:
             return torch.zeros((), device=self._device)
         loss = torch.zeros((), device=self._device)
@@ -242,7 +242,7 @@ class DriftAdapter:
     def _snapshot_star(self) -> None:
         self._star = {n: p.detach().clone() for n, p in self._model_params()}
 
-    def _replay_tensor(self, extra_user: Optional[List["np.ndarray"]] = None):
+    def _replay_tensor(self, extra_user: list[np.ndarray] | None = None):
         seqs = [s for s, _ in self._replay]
         labels = [l for _, l in self._replay]
         for s in (extra_user or []):
@@ -260,7 +260,7 @@ class DriftAdapter:
             self._fisher = self._compute_fisher(X, y)
 
     # -- the adaptation step --------------------------------------------------
-    def micro_calibrate(self, steps: int = 40, lr: float = 1e-4) -> Dict[str, Any]:
+    def micro_calibrate(self, steps: int = 40, lr: float = 1e-4) -> dict[str, Any]:
         """Fine-tune the STDAT with triplet loss + EWC penalty on (replay + pending),
         re-enroll the template, and re-consolidate (w*, Fisher)."""
         if not self._pending:
@@ -318,7 +318,7 @@ class DriftAdapter:
     def ewc_penalty_value(self) -> float:
         return float(self._ewc_penalty().item())
 
-    def status(self) -> Dict[str, Any]:
+    def status(self) -> dict[str, Any]:
         return {
             "replay_size": len(self._replay),
             "pending": len(self._pending),
@@ -371,12 +371,12 @@ class DriftAdapter:
         self._last_calibration = float(bundle.get("last_calibration", self._now()))
         self._ewc_lambda = float(bundle.get("ewc_lambda", self._ewc_lambda))
 
-    def save_to_vault(self, vault: Optional[Any] = None, name: str = "drift_state") -> None:
+    def save_to_vault(self, vault: Any | None = None, name: str = "drift_state") -> None:
         vault = vault or self._vault
         if vault is not None:
             vault.put_bytes(name, self.to_bytes(), content_type="torch")
 
-    def load_from_vault(self, vault: Optional[Any] = None, name: str = "drift_state") -> bool:
+    def load_from_vault(self, vault: Any | None = None, name: str = "drift_state") -> bool:
         vault = vault or self._vault
         if vault is None:
             return False
@@ -391,8 +391,8 @@ class DriftAdapter:
 # Self-test                                                                   #
 # --------------------------------------------------------------------------- #
 def _selftest() -> None:
-    import tempfile
     import os
+    import tempfile
 
     passed = failed = 0
 
@@ -408,8 +408,8 @@ def _selftest() -> None:
     print("=" * 70 + "\n")
 
     try:
-        from stdat import STDATEngine, windows_to_sequences, _make_users, _sample
         from feature_extractor import FEATURE_DIM
+        from stdat import STDATEngine, _make_users, _sample
     except Exception as exc:
         print(f"  cannot run (missing M06/M02): {exc}")
         return
@@ -484,7 +484,7 @@ def _selftest() -> None:
     # persistence round-trip
     with tempfile.TemporaryDirectory() as tmp:
         try:
-            from vault import SecureVault, VaultConfig, DeviceKeyProvider
+            from vault import DeviceKeyProvider, SecureVault, VaultConfig
             vcfg = VaultConfig(vault_dir=os.path.join(tmp, "vault"), iterations=50_000)
             with SecureVault(vcfg, DeviceKeyProvider()) as v:
                 adapter.save_to_vault(v, "drift_state")

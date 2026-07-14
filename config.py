@@ -42,13 +42,13 @@ Author: NeuroLock project  |  License: project-internal
 
 from __future__ import annotations
 
-import os
 import json
 import logging
+import os
 import platform
 import threading
-from dataclasses import dataclass, field, asdict, fields, is_dataclass
-from typing import Any, Dict, List, Optional
+from dataclasses import asdict, dataclass, field, fields, is_dataclass
+from typing import Any
 
 CONFIG_VERSION = 1
 
@@ -139,7 +139,7 @@ class TrustConfig:
     alpha_max: float = 0.20                # cap on the aura bonus
     reinforce_on_match: float = 0.15       # trust gained when biometrics match
     poll_interval_s: float = 1.0
-    high_risk_app_categories: List[str] = field(default_factory=lambda: ["terminal", "office"])
+    high_risk_app_categories: list[str] = field(default_factory=lambda: ["terminal", "office"])
 
 
 @dataclass
@@ -222,7 +222,7 @@ class FirebaseConfig:
 class TPMConfig:
     """M17 hardware attestation (OFF by default)."""
     enabled: bool = False
-    pcr_indices: List[int] = field(default_factory=lambda: [0, 1, 2, 3, 7])
+    pcr_indices: list[int] = field(default_factory=lambda: [0, 1, 2, 3, 7])
     attestation_interval_s: float = 600.0
 
 
@@ -270,7 +270,7 @@ class NeuroLockConfig:
     meta: MetaConfig = field(default_factory=MetaConfig)
 
     # -- derivation -----------------------------------------------------------
-    def derive_paths(self) -> "NeuroLockConfig":
+    def derive_paths(self) -> NeuroLockConfig:
         """Fill empty derived paths from `paths.state_dir` and mirror shared
         paths into the sections that need them."""
         p = self.paths
@@ -303,10 +303,10 @@ class NeuroLockConfig:
                 pass
 
     # -- (de)serialisation ----------------------------------------------------
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         return asdict(self)
 
-    def save(self, path: Optional[str] = None) -> str:
+    def save(self, path: str | None = None) -> str:
         """Atomically persist the config. A crash or a concurrent reader mid-write
         can never observe a truncated file (temp + fsync + os.replace), so
         ``load()`` will not silently fall back to defaults on a torn write."""
@@ -323,7 +323,7 @@ class NeuroLockConfig:
         os.replace(tmp, path)  # atomic on Windows and POSIX
         return path
 
-    def _merge_dict(self, data: Dict[str, Any]) -> None:
+    def _merge_dict(self, data: dict[str, Any]) -> None:
         for section_name, section_val in data.items():
             section = getattr(self, section_name, None)
             if section is None or not is_dataclass(section) or not isinstance(section_val, dict):
@@ -367,8 +367,8 @@ class NeuroLockConfig:
                 pass
 
     # -- validation -----------------------------------------------------------
-    def validate(self) -> "NeuroLockConfig":
-        errs: List[str] = []
+    def validate(self) -> NeuroLockConfig:
+        errs: list[str] = []
 
         def in01(name: str, val: float) -> None:
             if not (0.0 <= val <= 1.0):
@@ -433,13 +433,13 @@ class NeuroLockConfig:
 
     # -- factory --------------------------------------------------------------
     @classmethod
-    def load(cls, path: Optional[str] = None, apply_env: bool = True,
-             validate: bool = True) -> "NeuroLockConfig":
+    def load(cls, path: str | None = None, apply_env: bool = True,
+             validate: bool = True) -> NeuroLockConfig:
         cfg = cls()
         load_path = path or default_config_path()
         if os.path.exists(load_path):
             try:
-                with open(load_path, "r") as fh:
+                with open(load_path) as fh:
                     cfg._merge_dict(json.load(fh))
             except (OSError, ValueError) as exc:
                 # A corrupt/partial config must NOT be discarded silently: for a
@@ -461,11 +461,11 @@ class NeuroLockConfig:
 # --------------------------------------------------------------------------- #
 # Process-wide singleton                                                       #
 # --------------------------------------------------------------------------- #
-_CONFIG: Optional[NeuroLockConfig] = None
+_CONFIG: NeuroLockConfig | None = None
 _CONFIG_LOCK = threading.Lock()
 
 
-def get_config(path: Optional[str] = None, force_reload: bool = False) -> NeuroLockConfig:
+def get_config(path: str | None = None, force_reload: bool = False) -> NeuroLockConfig:
     """Return the process-wide config, loading and caching it on first call.
     Every module should call this rather than constructing its own config."""
     global _CONFIG
@@ -484,7 +484,7 @@ def set_config(cfg: NeuroLockConfig) -> None:
         _CONFIG = cfg
 
 
-def reload_config(path: Optional[str] = None) -> NeuroLockConfig:
+def reload_config(path: str | None = None) -> NeuroLockConfig:
     return get_config(path, force_reload=True)
 
 

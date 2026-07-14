@@ -31,8 +31,9 @@ def stop_and_remove_service() -> int:
         print("service removal is Windows-only; skipping on this platform.")
         return 0
     try:
-        import service as m12
         import win32serviceutil
+
+        import service as m12
     except Exception as exc:  # pragma: no cover
         print(f"cannot access the service module: {exc}", file=sys.stderr)
         return 2

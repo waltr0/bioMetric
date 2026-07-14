@@ -60,12 +60,13 @@ Author: NeuroLock project  |  License: project-internal
 
 from __future__ import annotations
 
-import math
-import logging
 import argparse
+import logging
+import math
+from collections import Counter, deque
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from collections import deque, Counter
-from typing import Optional, Callable, List, Dict, Any, Tuple
+from typing import Any
 
 # --------------------------------------------------------------------------- #
 # Dependencies                                                                #
@@ -92,11 +93,11 @@ except Exception:  # pragma: no cover
 # Pull the event schema from M01 (with standalone fallbacks for testing)      #
 # --------------------------------------------------------------------------- #
 try:
-    from collector import SensorEvent, SensorLayer, SensorCollector  # type: ignore
+    from collector import SensorCollector, SensorEvent, SensorLayer  # type: ignore
     _HAS_M01 = True
 except Exception:  # pragma: no cover
     try:
-        from .collector import SensorEvent, SensorLayer, SensorCollector  # type: ignore
+        from .collector import SensorCollector, SensorEvent, SensorLayer  # type: ignore
         _HAS_M01 = True
     except Exception:
         _HAS_M01 = False
@@ -116,7 +117,7 @@ except Exception:  # pragma: no cover
             ts_wall: float
             layer: str
             type: str
-            data: Dict[str, Any] = field(default_factory=dict)
+            data: dict[str, Any] = field(default_factory=dict)
 
         SensorCollector = None  # type: ignore
 
@@ -159,35 +160,35 @@ class FeatureConfig:
 # --------------------------------------------------------------------------- #
 # Stats helpers (numpy, empty/NaN safe)                                        #
 # --------------------------------------------------------------------------- #
-def _arr(values: List[Any]) -> "np.ndarray":
+def _arr(values: list[Any]) -> np.ndarray:
     return np.asarray([v for v in values if v is not None], dtype=float)
 
 
-def _mean(a: "np.ndarray") -> float:
+def _mean(a: np.ndarray) -> float:
     return float(np.mean(a)) if a.size else 0.0
 
 
-def _std(a: "np.ndarray") -> float:
+def _std(a: np.ndarray) -> float:
     return float(np.std(a)) if a.size else 0.0
 
 
-def _median(a: "np.ndarray") -> float:
+def _median(a: np.ndarray) -> float:
     return float(np.median(a)) if a.size else 0.0
 
 
-def _min(a: "np.ndarray") -> float:
+def _min(a: np.ndarray) -> float:
     return float(np.min(a)) if a.size else 0.0
 
 
-def _max(a: "np.ndarray") -> float:
+def _max(a: np.ndarray) -> float:
     return float(np.max(a)) if a.size else 0.0
 
 
-def _pct(a: "np.ndarray", p: float) -> float:
+def _pct(a: np.ndarray, p: float) -> float:
     return float(np.percentile(a, p)) if a.size else 0.0
 
 
-def _entropy(counts: List[float]) -> float:
+def _entropy(counts: list[float]) -> float:
     c = np.asarray(counts, dtype=float)
     total = c.sum()
     if total <= 0:
@@ -199,8 +200,8 @@ def _entropy(counts: List[float]) -> float:
 # --------------------------------------------------------------------------- #
 # MFCC utility (for M01/M10 to call where raw audio exists)                    #
 # --------------------------------------------------------------------------- #
-def compute_mfcc_features(audio: "np.ndarray", sr: int,
-                          n_mfcc: int = N_MFCC) -> Optional[Tuple[List[float], List[float]]]:
+def compute_mfcc_features(audio: np.ndarray, sr: int,
+                          n_mfcc: int = N_MFCC) -> tuple[list[float], list[float]] | None:
     """Return (mean[n_mfcc], std[n_mfcc]) MFCC summaries for one audio window.
 
     Intended to be called *inside* M01's acoustic thread (audio discarded right
@@ -260,7 +261,7 @@ _AURA_KEYS = [
     "present", "wifi_connected_ratio", "wifi_stable", "bt_count_mean", "bt_count_std",
 ]
 
-LAYER_SCHEMA: Dict[str, List[str]] = {
+LAYER_SCHEMA: dict[str, list[str]] = {
     "ks": _KS_KEYS,
     "mouse": _MOUSE_KEYS,
     "gaze": _GAZE_KEYS,
@@ -269,8 +270,8 @@ LAYER_SCHEMA: Dict[str, List[str]] = {
     "aura": _AURA_KEYS,
 }
 
-FEATURE_NAMES: List[str] = []
-FEATURE_GROUPS: Dict[str, Tuple[int, int]] = {}
+FEATURE_NAMES: list[str] = []
+FEATURE_GROUPS: dict[str, tuple[int, int]] = {}
 _idx = 0
 for _prefix, _keys in LAYER_SCHEMA.items():
     _start = _idx
@@ -284,7 +285,7 @@ FEATURE_DIM = len(FEATURE_NAMES)
 # --------------------------------------------------------------------------- #
 # Per-layer feature extractors (each returns a dict of unprefixed keys)        #
 # --------------------------------------------------------------------------- #
-def _extract_keystroke(events: List[SensorEvent], duration_s: float) -> Dict[str, float]:
+def _extract_keystroke(events: list[SensorEvent], duration_s: float) -> dict[str, float]:
     ks = [e for e in events if e.type == "keystroke"]
     if not ks:
         return {"present": 0.0}
@@ -315,7 +316,7 @@ def _extract_keystroke(events: List[SensorEvent], duration_s: float) -> Dict[str
     }
 
 
-def _extract_mouse(events: List[SensorEvent], duration_s: float) -> Dict[str, float]:
+def _extract_mouse(events: list[SensorEvent], duration_s: float) -> dict[str, float]:
     moves = [e for e in events if e.type == "mouse_move"]
     clicks = [e for e in events if e.type == "mouse_click"]
     scrolls = [e for e in events if e.type == "mouse_scroll"]
@@ -345,7 +346,7 @@ def _extract_mouse(events: List[SensorEvent], duration_s: float) -> Dict[str, fl
     }
 
 
-def _extract_gaze(events: List[SensorEvent], duration_s: float) -> Dict[str, float]:
+def _extract_gaze(events: list[SensorEvent], duration_s: float) -> dict[str, float]:
     gz = [e for e in events if e.type == "gaze"]
     if not gz:
         return {"present": 0.0}
@@ -373,7 +374,7 @@ def _extract_gaze(events: List[SensorEvent], duration_s: float) -> Dict[str, flo
     }
 
 
-def _extract_acoustic(events: List[SensorEvent], duration_s: float) -> Dict[str, float]:
+def _extract_acoustic(events: list[SensorEvent], duration_s: float) -> dict[str, float]:
     ac = [e for e in events if e.type == "acoustic"]
     if not ac:
         return {"present": 0.0}
@@ -404,7 +405,7 @@ def _extract_acoustic(events: List[SensorEvent], duration_s: float) -> Dict[str,
     return out
 
 
-def _extract_cognitive(events: List[SensorEvent], duration_s: float) -> Dict[str, float]:
+def _extract_cognitive(events: list[SensorEvent], duration_s: float) -> dict[str, float]:
     switches = [e for e in events if e.type == "app_switch"]
     clips = [e for e in events if e.type == "clipboard"]
     ecos = [e for e in events if e.type == "ecosystem"]
@@ -442,7 +443,7 @@ def _extract_cognitive(events: List[SensorEvent], duration_s: float) -> Dict[str
     return out
 
 
-def _extract_aura(events: List[SensorEvent], duration_s: float) -> Dict[str, float]:
+def _extract_aura(events: list[SensorEvent], duration_s: float) -> dict[str, float]:
     wifi = [e for e in events if e.type == "wifi"]
     bt = [e for e in events if e.type == "bluetooth"]
     if not (wifi or bt):
@@ -481,10 +482,10 @@ class FeatureWindow:
     duration_s: float
     n_keystrokes: int
     n_events: int
-    vector: "np.ndarray"            # shape (FEATURE_DIM,), float32
-    feature_names: List[str] = field(default_factory=lambda: FEATURE_NAMES)
+    vector: np.ndarray            # shape (FEATURE_DIM,), float32
+    feature_names: list[str] = field(default_factory=lambda: FEATURE_NAMES)
 
-    def as_named(self) -> Dict[str, float]:
+    def as_named(self) -> dict[str, float]:
         return {name: float(val) for name, val in zip(self.feature_names, self.vector)}
 
 
@@ -496,26 +497,26 @@ class FeatureNormalizer:
     inference (M07). Serialises to a plain dict for storage via M03."""
 
     def __init__(self) -> None:
-        self.mean: Optional["np.ndarray"] = None
-        self.std: Optional["np.ndarray"] = None
+        self.mean: np.ndarray | None = None
+        self.std: np.ndarray | None = None
 
-    def fit(self, vectors: List["np.ndarray"]) -> "FeatureNormalizer":
+    def fit(self, vectors: list[np.ndarray]) -> FeatureNormalizer:
         X = np.vstack([np.asarray(v, dtype=float) for v in vectors])
         self.mean = X.mean(axis=0)
         self.std = X.std(axis=0)
         self.std[self.std < 1e-8] = 1.0  # guard constant columns
         return self
 
-    def transform(self, vector: "np.ndarray") -> "np.ndarray":
+    def transform(self, vector: np.ndarray) -> np.ndarray:
         if self.mean is None or self.std is None:
             return np.asarray(vector, dtype=np.float32)
         return ((np.asarray(vector, dtype=float) - self.mean) / self.std).astype(np.float32)
 
-    def fit_transform(self, vectors: List["np.ndarray"]) -> List["np.ndarray"]:
+    def fit_transform(self, vectors: list[np.ndarray]) -> list[np.ndarray]:
         self.fit(vectors)
         return [self.transform(v) for v in vectors]
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         return {
             "mean": self.mean.tolist() if self.mean is not None else None,
             "std": self.std.tolist() if self.std is not None else None,
@@ -523,7 +524,7 @@ class FeatureNormalizer:
         }
 
     @classmethod
-    def from_dict(cls, d: Dict[str, Any]) -> "FeatureNormalizer":
+    def from_dict(cls, d: dict[str, Any]) -> FeatureNormalizer:
         obj = cls()
         if d.get("mean") is not None:
             obj.mean = np.asarray(d["mean"], dtype=float)
@@ -543,9 +544,9 @@ class FeatureExtractor:
     delivered to `on_window` and also retained in `self.windows`.
     """
 
-    def __init__(self, config: Optional[FeatureConfig] = None,
-                 on_window: Optional[Callable[[FeatureWindow], None]] = None,
-                 logger: Optional[logging.Logger] = None) -> None:
+    def __init__(self, config: FeatureConfig | None = None,
+                 on_window: Callable[[FeatureWindow], None] | None = None,
+                 logger: logging.Logger | None = None) -> None:
         if not _HAS_NUMPY:
             raise RuntimeError("FeatureExtractor requires numpy (pip install numpy)")
         self._cfg = config or FeatureConfig()
@@ -553,7 +554,7 @@ class FeatureExtractor:
         self._log = logger or get_logger()
         self._window: deque = deque()
         self._ks_count = 0
-        self._window_start: Optional[float] = None
+        self._window_start: float | None = None
         self.windows: deque = deque(maxlen=self._cfg.max_output_windows)
 
     # -- ingestion ------------------------------------------------------------
@@ -565,15 +566,15 @@ class FeatureExtractor:
             self._ks_count += 1
         self._maybe_close(event.ts_mono)
 
-    def process_batch(self, events: List[SensorEvent]) -> None:
+    def process_batch(self, events: list[SensorEvent]) -> None:
         for ev in events:
             self.process_event(ev)
 
-    def connect(self, collector: "SensorCollector") -> None:
+    def connect(self, collector: SensorCollector) -> None:
         """Subscribe this extractor to a live M01 collector."""
         collector.subscribe(self.process_event)
 
-    def flush(self) -> Optional[FeatureWindow]:
+    def flush(self) -> FeatureWindow | None:
         """Force-close the current (partial) window. Useful for a time-driven
         external trigger when the user has gone idle."""
         if self._window:
@@ -593,14 +594,14 @@ class FeatureExtractor:
         if close:
             self._close_window(now_mono)
 
-    def _close_window(self, now_mono: float) -> Optional[FeatureWindow]:
+    def _close_window(self, now_mono: float) -> FeatureWindow | None:
         events = list(self._window)
         if not events:
             return None
         fw = self._build_window(events)
 
         # reset, retaining a keystroke tail if overlap is configured
-        retained: List[SensorEvent] = []
+        retained: list[SensorEvent] = []
         if self._cfg.window_overlap > 0 and self._cfg.window_size > 0:
             keep_n = int(self._cfg.window_size * self._cfg.window_overlap)
             ks_events = [e for e in events if e.layer == _KEYSTROKE and e.type == "keystroke"]
@@ -620,14 +621,14 @@ class FeatureExtractor:
                 self._log.debug("on_window consumer error (%s)", exc)
         return fw
 
-    def _build_window(self, events: List[SensorEvent]) -> FeatureWindow:
+    def _build_window(self, events: list[SensorEvent]) -> FeatureWindow:
         ts_start = min(e.ts_mono for e in events)
         ts_end = max(e.ts_mono for e in events)
         duration = max(ts_end - ts_start, 1e-6)
         n_ks = sum(1 for e in events if e.layer == _KEYSTROKE and e.type == "keystroke")
 
         # group events by layer once
-        by_layer: Dict[str, List[SensorEvent]] = {}
+        by_layer: dict[str, list[SensorEvent]] = {}
         for e in events:
             by_layer.setdefault(e.layer, []).append(e)
 
@@ -635,7 +636,7 @@ class FeatureExtractor:
             "ks": _KEYSTROKE, "mouse": _MOUSE, "gaze": _GAZE,
             "acoustic": _ACOUSTIC, "cog": _COGNITIVE, "aura": _AURA,
         }
-        per_layer: Dict[str, Dict[str, float]] = {}
+        per_layer: dict[str, dict[str, float]] = {}
         for prefix, extractor in _EXTRACTORS.items():
             layer_events = by_layer.get(layer_of_prefix[prefix], [])
             per_layer[prefix] = extractor(layer_events, duration)
@@ -647,8 +648,8 @@ class FeatureExtractor:
         )
 
     @staticmethod
-    def _assemble(per_layer: Dict[str, Dict[str, float]]) -> "np.ndarray":
-        vec: List[float] = []
+    def _assemble(per_layer: dict[str, dict[str, float]]) -> np.ndarray:
+        vec: list[float] = []
         for prefix, keys in LAYER_SCHEMA.items():
             d = per_layer.get(prefix, {})
             for k in keys:
@@ -662,10 +663,10 @@ class FeatureExtractor:
 # --------------------------------------------------------------------------- #
 # Synthetic event generator (for offline testing without hardware)            #
 # --------------------------------------------------------------------------- #
-def _synthetic_events(n_keystrokes: int = 120, seed: int = 7) -> List[SensorEvent]:
+def _synthetic_events(n_keystrokes: int = 120, seed: int = 7) -> list[SensorEvent]:
     """Generate a plausible mixed-layer event stream for self-testing."""
     rng = np.random.default_rng(seed)
-    events: List[SensorEvent] = []
+    events: list[SensorEvent] = []
     t = 1000.0
     wall = 1_700_000_000.0
     tokens = (["alpha"] * 6 + ["space", "digit", "punct", "control"])
@@ -742,7 +743,7 @@ def _demo_synthetic() -> None:
     print(" Layer slices:", {k: v for k, v in FEATURE_GROUPS.items()})
     print("=" * 70 + "\n")
 
-    produced: List[FeatureWindow] = []
+    produced: list[FeatureWindow] = []
 
     def on_window(fw: FeatureWindow) -> None:
         produced.append(fw)
@@ -783,7 +784,7 @@ def _demo_synthetic() -> None:
     print("-" * 70 + "\n")
 
 
-def _demo_live(duration_s: Optional[float]) -> None:  # pragma: no cover
+def _demo_live(duration_s: float | None) -> None:  # pragma: no cover
     if not _HAS_M01 or SensorCollector is None:
         print("Live mode needs collector.py (M01) importable on the path.")
         return

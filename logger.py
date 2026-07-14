@@ -39,17 +39,18 @@ Author: NeuroLock project  |  License: project-internal
 
 from __future__ import annotations
 
-import os
 import json
-import time
 import logging
+import os
 import threading
+import time
+from collections.abc import Iterator
 from logging.handlers import RotatingFileHandler
-from typing import Optional, Iterator, Dict, Any, List
+from typing import Any
 
 try:
-    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
     from cryptography.exceptions import InvalidTag
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
     _HAS_CRYPTO = True
 except Exception:  # pragma: no cover
     _HAS_CRYPTO = False
@@ -60,7 +61,7 @@ except Exception:  # pragma: no cover
 # config lives in the same module (M04); import is optional so logger.py can be
 # used standalone with an explicitly passed config.
 try:
-    from config import get_config, LoggingConfig  # type: ignore
+    from config import LoggingConfig, get_config  # type: ignore
 except Exception:  # pragma: no cover
     get_config = None  # type: ignore
     LoggingConfig = None  # type: ignore
@@ -87,7 +88,7 @@ class EncryptedAuditHandler(logging.Handler):
     a fixed marker (any bit-flip in a record fails authentication on read).
     """
 
-    def __init__(self, path: str, key: Optional[bytes],
+    def __init__(self, path: str, key: bytes | None,
                  allow_plaintext_fallback: bool = False) -> None:
         super().__init__()
         self._path = path
@@ -113,7 +114,7 @@ class EncryptedAuditHandler(logging.Handler):
             self._fh = None
 
     def _record_payload(self, record: logging.LogRecord) -> bytes:
-        payload: Dict[str, Any] = {
+        payload: dict[str, Any] = {
             "ts": record.created,
             "iso": time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(record.created)),
             "level": record.levelname,
@@ -161,7 +162,7 @@ class EncryptedAuditHandler(logging.Handler):
             super().close()
 
 
-def read_audit_log(path: str, key: bytes) -> Iterator[Dict[str, Any]]:
+def read_audit_log(path: str, key: bytes) -> Iterator[dict[str, Any]]:
     """Decrypt and yield audit records in order. For M14 compliance / forensics.
     Raises ValueError on a tampered record."""
     if not (_HAS_CRYPTO and key):
@@ -187,7 +188,7 @@ def read_audit_log(path: str, key: bytes) -> Iterator[Dict[str, Any]]:
 # --------------------------------------------------------------------------- #
 # Setup / accessors                                                            #
 # --------------------------------------------------------------------------- #
-def setup_logging(config: Optional[Any] = None, audit_key: Optional[bytes] = None,
+def setup_logging(config: Any | None = None, audit_key: bytes | None = None,
                   force: bool = False) -> logging.Logger:
     """Configure the `neurolock` root logger from config. Idempotent unless
     `force=True`. Returns the root logger."""
@@ -343,7 +344,7 @@ def _selftest() -> None:
             check("audit file is not plaintext-readable",
                   b"trust_below_threshold" not in raw and b"consent_recorded" not in raw)
 
-            records: List[Dict[str, Any]] = list(read_audit_log(audit_path, key))
+            records: list[dict[str, Any]] = list(read_audit_log(audit_path, key))
             check("audit decrypts to 3 records", len(records) == 3)
             check("audit fields preserved",
                   records[0]["msg"] == "workstation_locked"

@@ -85,6 +85,22 @@ select = [
 ignore = [
     "E501",   # line length is handled by the formatter
     "B008",   # function call in default arg (used intentionally for factories)
+    # ── Accepted baseline for this existing codebase ──────────────────────────
+    # The high-value rules (pyflakes, PEP 585/604 typing, import order, unused
+    # imports) are enforced. The codes below flag intentional or stylistic
+    # patterns concentrated in the module self-tests; ratchet them off over time
+    # as those self-tests migrate into tests/.
+    "E701", "E702",   # compact one-line if/statements in the _selftest() harnesses
+    "E741",           # single-letter loop vars (l) in tight numeric loops
+    "SIM105",         # try/except/pass is intentional for optional-dep & best-effort guards
+    "SIM115",         # short throwaway file reads in self-tests
+    "SIM103",         # explicit boolean returns kept for readability
+    "UP042",          # (str, Enum) kept over StrEnum to preserve exact enum semantics
+    "B905",           # zip() strict= left implicit on equal-length iterables
+    "B904",           # raise-without-from inside except (self-test/back-compat paths)
+    "C401", "C416",   # generator/comprehension micro-styles
+    "RUF002",         # ambiguous unicode (—, →) in docstrings is intentional
+    "RUF005", "RUF012", "RUF015", "RUF059",
 ]
 
 [tool.ruff.lint.per-file-ignores]

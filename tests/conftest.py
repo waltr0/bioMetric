@@ -21,7 +21,7 @@ if str(REPO_ROOT) not in sys.path:
 @pytest.fixture
 def tmp_vault(tmp_path):
     """A fast, throwaway SecureVault (low KDF iterations) bound to this device."""
-    from vault import SecureVault, VaultConfig, DeviceKeyProvider
+    from vault import DeviceKeyProvider, SecureVault, VaultConfig
 
     cfg = VaultConfig(vault_dir=str(tmp_path / "vault"), iterations=50_000)
     vault = SecureVault(cfg, DeviceKeyProvider())
