@@ -30,12 +30,16 @@ jobs:
         run: ruff check .
 
       - name: Ruff (format, advisory)
-        # Advisory only: the modules are hand-formatted and not yet ruff-formatted,
-        # so a full reformat would be pure churn. Adopt `ruff format` when ready.
-        run: ruff format --check . || echo "not ruff-formatted yet (advisory, non-blocking)"
+        # Advisory only (continue-on-error): the modules are hand-formatted and
+        # not yet ruff-formatted, so a full reformat would be pure churn. This is
+        # shell-independent — a plain `|| echo` does NOT neutralize the exit code
+        # under PowerShell on windows-latest.
+        continue-on-error: true
+        run: ruff format --check .
 
       - name: Mypy (type check, advisory)
-        run: mypy . || echo "mypy findings are non-blocking during the modernization ramp"
+        continue-on-error: true
+        run: mypy .
 
       - name: Pytest
         run: pytest --cov --cov-report=term-missing
