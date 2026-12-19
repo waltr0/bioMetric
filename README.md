@@ -10,15 +10,17 @@ Its novel core is **STDAT**, a Spatio-Temporal Dual Attention Transformer that
 learns a behavioural embedding. A consent-gated anti-theft component
 (*GhostTrace*) and an Android companion app round out the system.
 
-> **Status / honesty note.** This is a final-year B.Tech project built toward an
-> IEEE submission. Every Python module ships with a self-test that passes in a
-> Linux sandbox. The integration and packaging layers were validated **headless**
-> (software-simulated TPM, in-memory cloud, no live capture, no real lock); the
-> production path needs a Windows machine, a TPM 2.0, a Firebase project, and
-> code signing. The evaluation harness (M18) computes correct metrics, but the
-> headline numbers in its demo come from **clearly-labelled synthetic data** —
-> real figures require a captured corpus. See `DEPLOYMENT.md` for the full
-> validation status.
+## Keystroke study
+
+**[Trust gated updates and lockouts in continuous keystroke authentication](research/neurolock/README.md)**
+
+[Submitted paper (PDF)](https://portfolio-theta-nine-0he6xfu0m8.vercel.app/papers/NeuroLock.pdf)
+
+[Check the fold averages offline](research/neurolock) · [CMU benchmark](https://www.cs.cmu.edu/~keystroke/) · [Desktop prototype](https://github.com/waltr0/bioMetric/tree/2a98db6694a680caf0a63f4949f48b74e1e77ae3)
+
+The research study used 20,400 recorded samples from 51 typists. Gated updates lowered mean equal error rate from 7.16% to 6.08%. In a separate replay with eight seconds between scores, every genuine session triggered a lock within ten scores. The study used numerical routines extracted for offline evaluation.
+
+**Desktop demo.** The M18 demo uses synthetic inputs. Its values are separate from the study results above. Integration tests used a simulated TPM, an in-memory cloud and no live capture or lock. The production path requires Windows, a TPM 2.0, a Firebase project and code signing. See [deployment notes](DEPLOYMENT.md).
 
 ## Architecture
 
