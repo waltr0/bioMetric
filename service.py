@@ -160,6 +160,7 @@ class NeuroLockRunner:
 
         self.collector = None
         self.extractor = None
+        self._extractor_lock = threading.Lock()
         self._queue: queue.Queue = queue.Queue(maxsize=1000)
         self._worker: threading.Thread | None = None
         self._stop = threading.Event()
@@ -222,8 +223,7 @@ class NeuroLockRunner:
                        self.drift is not None, self.acoustic is not None)
 
     def _wire_capture(self) -> None:
-        """Best-effort hookup of M01 -> M02 -> submit_window. Tolerant of API
-        differences; a mismatch logs a warning rather than crashing."""
+        """Send each completed feature window to the inference queue."""
         if not self._enable_capture:
             return
         try:
@@ -234,23 +234,27 @@ class NeuroLockRunner:
                               "via submit_window()", exc)
             return
         try:
-            self.collector = SensorCollector(getattr(self._config, "collector", None))
-            self.extractor = FeatureExtractor(getattr(self._config, "features", None))
-            # extractor consumes raw events; emits completed windows to us
-            if hasattr(self.extractor, "on_window"):
-                self.extractor.on_window(lambda fw: self.submit_window(fw))
-            if hasattr(self.collector, "subscribe"):
-                self.collector.subscribe(self._feed_event)
+            collector = SensorCollector(getattr(self._config, "collector", None))
+            extractor = FeatureExtractor(
+                getattr(self._config, "features", None), on_window=self.submit_window
+            )
+            collector.subscribe(self._feed_event)
         except Exception as exc:
             self._log.warning("capture wiring failed: %s", exc)
-            self.collector = None
+            return
+        self.extractor = extractor
+        self.collector = collector
 
     def _feed_event(self, event: Any) -> None:
+        if self.extractor is None:
+            return
         try:
-            if self.extractor is not None and hasattr(self.extractor, "process_event"):
+            # Sensor threads share one mutable window. Scoring runs separately.
+            with self._extractor_lock:
                 self.extractor.process_event(event)
-        except Exception:
-            pass
+        except Exception as exc:
+            # Never include sensor payloads in logs.
+            self._log.warning("feature extraction failed (%s)", type(exc).__name__)
 
     # -- lifecycle ------------------------------------------------------------
     def start(self) -> None:
